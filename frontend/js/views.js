@@ -184,7 +184,7 @@ window.AntiQViews = (() => {
             <div class="field">
               <label for="scan-scope">Approved Scope Authorization (FR-001 Mandatory)</label>
               <select id="scan-scope" required>
-                ${approvedScopes.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${(s.allowed_hostnames || []).length} hosts)</option>`).join("")}
+                ${approvedScopes.map((s) => `<option value="${esc(s.id)}" ${s.name.includes("Public") ? "selected" : ""}>${esc(s.name)} (${(s.allowed_hostnames || []).length} hosts)</option>`).join("")}
               </select>
             </div>
             <div class="form-row">
