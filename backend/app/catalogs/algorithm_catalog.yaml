@@ -1,0 +1,135 @@
+# Versioned Cryptographic Algorithm Catalog (NFR-009)
+# Adding a new algorithm or TLS NamedGroup requires no database schema change.
+version: "1.0.0"
+updated_at: "2026-12-09"
+
+tls_named_groups:
+  # Hybrid Post-Quantum Groups (IETF draft-ietf-tls-ecdhe-mlkem / FIPS 203)
+  "0x11ec":
+    name: "X25519MLKEM768"
+    class: "hybrid"
+    quantum_status: "hybrid-key-exchange-observed"
+    standard_status: "draft"
+    nist_level: 3
+    notes: "Hybrid X25519 + ML-KEM-768 (FIPS 203) per IETF draft-ietf-tls-ecdhe-mlkem"
+  "0x11eb":
+    name: "SecP256r1MLKEM768"
+    class: "hybrid"
+    quantum_status: "hybrid-key-exchange-observed"
+    standard_status: "draft"
+    nist_level: 3
+    notes: "Hybrid P-256 + ML-KEM-768"
+  "0x11ed":
+    name: "SecP384r1MLKEM1024"
+    class: "hybrid"
+    quantum_status: "hybrid-key-exchange-observed"
+    standard_status: "draft"
+    nist_level: 5
+    notes: "Hybrid P-384 + ML-KEM-1024"
+  "0x6399":
+    name: "X25519Kyber768Draft00"
+    class: "hybrid"
+    quantum_status: "hybrid-key-exchange-observed"
+    standard_status: "experimental"
+    nist_level: 3
+    notes: "Legacy draft hybrid X25519 + Kyber768 (pre-FIPS 203 codepoint; plan upgrade to X25519MLKEM768 0x11ec)"
+  # Pure ML-KEM Groups
+  "0x0200":
+    name: "MLKEM512"
+    class: "pqc"
+    quantum_status: "pqc-key-exchange-observed"
+    standard_status: "draft"
+    nist_level: 1
+  "0x0201":
+    name: "MLKEM768"
+    class: "pqc"
+    quantum_status: "pqc-key-exchange-observed"
+    standard_status: "draft"
+    nist_level: 3
+  "0x0202":
+    name: "MLKEM1024"
+    class: "pqc"
+    quantum_status: "pqc-key-exchange-observed"
+    standard_status: "draft"
+    nist_level: 5
+  # Classical Groups (Shor-vulnerable)
+  "0x001d":
+    name: "x25519"
+    class: "classical"
+    quantum_status: "quantum-vulnerable-observed"
+    standard_status: "final"
+    notes: "Classical ECDHE Curve25519; Shor-vulnerable (HNDL relevant)"
+  "0x001e":
+    name: "x448"
+    class: "classical"
+    quantum_status: "quantum-vulnerable-observed"
+    standard_status: "final"
+  "0x0017":
+    name: "secp256r1"
+    class: "classical"
+    quantum_status: "quantum-vulnerable-observed"
+    standard_status: "final"
+  "0x0018":
+    name: "secp384r1"
+    class: "classical"
+    quantum_status: "quantum-vulnerable-observed"
+    standard_status: "final"
+  "0x0019":
+    name: "secp521r1"
+    class: "classical"
+    quantum_status: "quantum-vulnerable-observed"
+    standard_status: "final"
+  "0x0100":
+    name: "ffdhe2048"
+    class: "classical"
+    quantum_status: "quantum-vulnerable-observed"
+    standard_status: "final"
+
+public_key_algorithms:
+  rsa:
+    quantum_class: "shor_vulnerable"
+    vulnerability_score: 1.0
+    pqc_alternative_available: 0.7
+    notes: "Shor-vulnerable public-key algorithm; NIST IR 8547 proposes deprecation by 2030, disallowing by 2035."
+  ecdsa:
+    quantum_class: "shor_vulnerable"
+    vulnerability_score: 1.0
+    pqc_alternative_available: 0.7
+    notes: "Shor-vulnerable elliptic-curve signature algorithm."
+  dsa:
+    quantum_class: "shor_vulnerable"
+    vulnerability_score: 1.0
+    pqc_alternative_available: 0.8
+    notes: "Legacy and Shor-vulnerable."
+  ed25519:
+    quantum_class: "shor_vulnerable"
+    vulnerability_score: 1.0
+    pqc_alternative_available: 0.7
+  ed448:
+    quantum_class: "shor_vulnerable"
+    vulnerability_score: 1.0
+    pqc_alternative_available: 0.7
+  ml-dsa-44:
+    quantum_class: "pqc"
+    vulnerability_score: 0.1
+    pqc_alternative_available: 0.0
+    standard: "NIST FIPS 204"
+  ml-dsa-65:
+    quantum_class: "pqc"
+    vulnerability_score: 0.1
+    pqc_alternative_available: 0.0
+    standard: "NIST FIPS 204"
+  ml-dsa-87:
+    quantum_class: "pqc"
+    vulnerability_score: 0.1
+    pqc_alternative_available: 0.0
+    standard: "NIST FIPS 204"
+  slh-dsa:
+    quantum_class: "pqc"
+    vulnerability_score: 0.1
+    pqc_alternative_available: 0.0
+    standard: "NIST FIPS 205"
+  unknown:
+    quantum_class: "unknown"
+    vulnerability_score: 0.5
+    pqc_alternative_available: 0.5

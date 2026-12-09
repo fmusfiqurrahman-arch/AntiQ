@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment & Secrets (SEC-016)
+.env
+.env.local
+.env.production
+*.pem
+*.key
+secrets/
+
+# Local SQLite DB & generated reports
+data/
+*.db
+*.sqlite3
+reports_storage/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

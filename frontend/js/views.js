@@ -1,0 +1,1384 @@
+/* AntiQ SOC Dashboard Views — Strict CSP (zero inline JS handlers), Observed/Inferred discipline */
+window.AntiQViews = (() => {
+  const api = window.AntiQApi;
+  const charts = window.AntiQCharts;
+  const esc = charts.esc;
+
+  function riskBadge(cls) {
+    const c = (cls || "informational").toLowerCase();
+    return `<span class="badge badge-${esc(c)}">${esc(c.toUpperCase())}</span>`;
+  }
+
+  function evBadge(ev) {
+    const e = (ev || "observed").toLowerCase();
+    return `<span class="badge badge-${e === "observed" ? "observed" : "inferred"}">${e.toUpperCase()}</span>`;
+  }
+
+  function kexBadge(cls, grp) {
+    const c = (cls || "unknown").toLowerCase();
+    const style = c === "hybrid" || c === "pqc" ? "badge-emerald" : c === "classical" ? "badge-high" : "badge-informational";
+    return `<span class="badge ${style} mono">${esc(grp || cls || "unknown")}</span>`;
+  }
+
+  function factorBarsHtml(factors) {
+    if (!factors || !factors.length) return `<p class="muted">No factor breakdown.</p>`;
+    return factors
+      .map((f) => {
+        const pct = Math.min(100, (Number(f.contribution) / Math.max(1, Number(f.weight))) * 100);
+        const cls = pct >= 80 ? "danger" : pct <= 30 ? "emerald" : "";
+        return `
+          <div class="factor-row">
+            <div class="factor-head">
+              <span>${esc(f.name.replace(/_/g, " "))} <span class="muted">(input ${f.input} × w=${f.weight})</span></span>
+              <span class="mono">${Number(f.contribution).toFixed(1)} / ${f.weight}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill ${cls}" style="width:${pct.toFixed(1)}%"></div></div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  // -------------------------------------------------------------------------
+  // 1. OVERVIEW & QUANTUM READINESS (FR-090, FR-093, FR-094)
+  // -------------------------------------------------------------------------
+  async function renderOverview(root, ctx) {
+    const data = await api.get("/dashboard/overview");
+    const r = data.readiness;
+    const c = data.counts;
+    const mp = data.migration_progress;
+    const totalMig = Object.values(mp).reduce((a, b) => a + b, 0) || 1;
+    const doneMig = (mp.done || 0) + (mp.validated || 0);
+
+    root.innerHTML = `
+      <div class="grid grid-4 mb-2">
+        <div class="kpi-card">
+          <div class="kpi-label">Active CBOM Assets</div>
+          <div class="kpi-value" style="color:var(--cyan)">${c.total_assets}</div>
+          <div class="kpi-sub">${c.hybrid_ready_assets} hybrid/PQC KEX observed • ${c.certificates} certs</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Open Critical / High</div>
+          <div class="kpi-value" style="color:var(--red)">${c.open_critical} <span style="font-size:18px;color:var(--orange)">/ ${c.open_high}</span></div>
+          <div class="kpi-sub">${c.open_findings} total open cryptographic findings</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Approved Scopes</div>
+          <div class="kpi-value" style="color:var(--emerald)">${c.active_scopes}</div>
+          <div class="kpi-sub">Defense-in-depth scope enforcement active</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Migration Progress</div>
+          <div class="kpi-value" style="color:var(--purple)">${Math.round((doneMig / totalMig) * 100)}%</div>
+          <div class="kpi-sub">${mp.in_progress} in progress • ${mp.blocked} blocked • ${mp.done} done</div>
+        </div>
+      </div>
+
+      <div class="grid grid-2 mb-2">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Quantum Readiness Score (SRS 14.3.3)</h3>
+            <span class="badge badge-cyan">Coverage ${r.coverage_percent}%</span>
+          </div>
+          <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;">
+            ${charts.readinessGauge(r.readiness_score, r.coverage_percent)}
+            <div style="flex:1;min-width:220px;">
+              ${charts.horizontalBars([
+                { label: "Hybrid/PQC Key Exchange (50% wt)", value: r.components.hybrid_kex_weighted_pct, decimals: 1 },
+                { label: "Auth Migration Plan Recorded (20% wt)", value: r.components.auth_plan_weighted_pct, decimals: 1 },
+                { label: "Assessed Inventory Coverage (20% wt)", value: r.components.inventory_coverage_pct, decimals: 1 },
+                { label: "Remediated High/Critical (10% wt)", value: r.components.remediated_high_crit_pct, decimals: 1 },
+              ], "%")}
+            </div>
+          </div>
+          <div class="alert alert-info mt-2">${esc(r.disclaimer)} AntiQ never emits an asset-level "quantum-safe" verdict (FR-029).</div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Open Findings Risk Distribution</h3>
+            <button class="btn btn-secondary btn-xs" data-goto="findings">Inspect Findings &rarr;</button>
+          </div>
+          ${charts.riskDistributionBars(data.risk_distribution)}
+          <div class="mt-2" style="display:flex;gap:10px;flex-wrap:wrap;">
+            <span class="badge badge-cyan">Key Exchange: ${data.layer_distribution.key_exchange}</span>
+            <span class="badge badge-medium">Authentication: ${data.layer_distribution.authentication}</span>
+            <span class="badge badge-critical">Classical Weakness: ${data.layer_distribution.classical_weakness}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-2-1">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Security Alerts &amp; Expiring Certificates (FR-094)</h3>
+            <button class="btn btn-primary btn-xs" data-goto="scanner">Run Live TLS Scan</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Severity</th><th>Category</th><th>Alert</th><th>Target</th></tr></thead>
+              <tbody>
+                ${(data.alerts || []).map((a) => `
+                  <tr>
+                    <td>${riskBadge(a.severity)}</td>
+                    <td class="mono">${esc(a.type)}</td>
+                    <td>${esc(a.title)}</td>
+                    <td class="mono">${esc(a.asset)}</td>
+                  </tr>
+                `).join("") || `<tr><td colspan="4" class="muted">No active alerts.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Observed TLS &amp; Key-Exchange Mix</h3></div>
+          ${charts.horizontalBars(
+            Object.entries(data.kex_classes).map(([k, v]) => ({ label: `KEX: ${k}`, value: v, decimals: 0 })),
+            "assets",
+            (it) => (it.label.includes("hybrid") || it.label.includes("pqc") ? "#10b981" : it.label.includes("classical") ? "#f97316" : "#64748b")
+          )}
+          <div class="mt-2">
+            <div class="muted mb-1">Protocol Versions Observed</div>
+            ${Object.entries(data.protocol_versions).map(([ver, cnt]) => `<span class="badge badge-cyan mono" style="margin:2px;">${esc(ver)}: ${cnt}</span>`).join("")}
+          </div>
+          <div class="mt-2">
+            <div class="muted mb-1">Recent Scan Jobs</div>
+            ${(data.recent_scans || []).slice(0, 4).map((s) => `
+              <div class="mono" style="padding:4px 0;border-bottom:1px solid var(--border);">
+                ${esc(s.type.toUpperCase())} • ${esc(s.status)} • ${s.targets_count} targets
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelectorAll("[data-goto]").forEach((btn) => {
+      btn.addEventListener("click", () => ctx.navigate(btn.dataset.goto));
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. LIVE TLS & HYBRID PQC SCANNER (Modules A & B)
+  // -------------------------------------------------------------------------
+  async function renderScanner(root, ctx) {
+    const [scopesData, jobsData] = await Promise.all([
+      api.get("/scope-authorizations"),
+      api.get("/scan-jobs"),
+    ]);
+    const approvedScopes = (scopesData.items || []).filter((s) => s.status === "approved");
+
+    root.innerHTML = `
+      <div class="grid grid-2 mb-2">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Live Scoped TLS &amp; Hybrid PQC Probe (Profiles P1 + P2)</h3>
+            <span class="badge badge-emerald">Wire-Observed X25519MLKEM768</span>
+          </div>
+          <p class="muted mb-2">
+            Sends real raw TLS 1.3 ClientHellos: <b>P1 (Classical)</b> and <b>P2 (Hybrid X25519MLKEM768 0x11EC)</b>
+            pinned to resolved IP after SSRF &amp; Scope validation (FR-002, FR-023, SEC-011).
+          </p>
+          <form id="quick-scan-form" class="form-stack">
+            <div class="field">
+              <label for="scan-scope">Approved Scope Authorization (FR-001 Mandatory)</label>
+              <select id="scan-scope" required>
+                ${approvedScopes.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${(s.allowed_hostnames || []).length} hosts)</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-row">
+              <div class="field" style="flex:2;">
+                <label for="scan-host">Target Hostname or IP</label>
+                <input id="scan-host" type="text" value="cloudflare.com" placeholder="cloudflare.com or 1.1.1.1" required />
+              </div>
+              <div class="field" style="max-width:110px;">
+                <label for="scan-port">Port</label>
+                <input id="scan-port" type="number" value="443" min="1" max="65535" required />
+              </div>
+              <div class="field" style="max-width:140px;">
+                <label for="scan-exposure">Exposure</label>
+                <select id="scan-exposure">
+                  <option value="internet" selected>Internet</option>
+                  <option value="partner">Partner</option>
+                  <option value="internal">Internal</option>
+                </select>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-ghost btn-xs preset-host" data-host="cloudflare.com">Preset: cloudflare.com (Hybrid PQC)</button>
+              <button type="button" class="btn btn-ghost btn-xs preset-host" data-host="google.com">Preset: google.com (Hybrid PQC)</button>
+              <button type="button" class="btn btn-ghost btn-xs preset-host" data-host="github.com">Preset: github.com (Classical TLS 1.3)</button>
+              <button type="button" class="btn btn-danger btn-xs preset-host" data-host="169.254.169.254">Test SSRF Block (169.254.169.254)</button>
+              <button type="button" class="btn btn-danger btn-xs preset-host" data-host="127.0.0.1">Test Loopback Block</button>
+            </div>
+            <button type="submit" class="btn btn-primary" id="run-scan-btn">Launch Live P1 + P2 TLS Scan</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Live Wire Probe Output</h3></div>
+          <div id="live-scan-output">
+            <div class="alert alert-info">
+              Click <b>Launch Live P1 + P2 TLS Scan</b> to execute a live TLS handshake probe against an authorized host.
+              Try <code>cloudflare.com</code> to see <b>Observed-Supported (X25519MLKEM768)</b>, or test
+              <code>169.254.169.254</code> to demonstrate SSRF defense-in-depth (HTTP 403 + Audit Entry).
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Scan Job History</h3></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Job ID</th><th>Type</th><th>Status</th><th>Targets</th><th>Results</th><th>Finished</th><th>Action</th></tr></thead>
+            <tbody>
+              ${(jobsData.items || []).map((j) => `
+                <tr>
+                  <td class="mono">${esc(j.id.slice(0, 8))}</td>
+                  <td class="mono">${esc(j.type.toUpperCase())}</td>
+                  <td><span class="badge badge-emerald">${esc(j.status)}</span></td>
+                  <td class="mono">${esc((j.targets || []).slice(0, 3).join(", "))}${(j.targets || []).length > 3 ? ` +${j.targets.length - 3}` : ""}</td>
+                  <td class="mono">${j.result_count}</td>
+                  <td class="mono">${esc((j.finished_at || "").replace("T", " ").slice(0, 19))}</td>
+                  <td><button class="btn btn-secondary btn-xs view-job-btn" data-id="${esc(j.id)}">Inspect Wire Evidence</button></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    root.querySelectorAll(".preset-host").forEach((b) => {
+      b.addEventListener("click", () => {
+        root.querySelector("#scan-host").value = b.dataset.host;
+      });
+    });
+
+    root.querySelector("#quick-scan-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = root.querySelector("#run-scan-btn");
+      const out = root.querySelector("#live-scan-output");
+      btn.disabled = true;
+      btn.textContent = "Probing TLS Handshake (P1 + P2)...";
+      out.innerHTML = `<div class="alert alert-info">Resolving DNS, checking Scope &amp; SSRF denylist, sending P1/P2 ClientHellos...</div>`;
+      try {
+        const res = await api.post("/tls-scans/quick", {
+          scope_authorization_id: root.querySelector("#scan-scope").value,
+          host: root.querySelector("#scan-host").value.trim(),
+          port: Number(root.querySelector("#scan-port").value),
+          exposure: root.querySelector("#scan-exposure").value,
+          confidentiality_years: 10,
+        });
+        const r0 = (res.results || [])[0] || {};
+        out.innerHTML = `
+          <div class="alert ${r0.key_exchange_class === "hybrid" ? "alert-success" : "alert-warning"} mb-2">
+            <b>Outcome:</b> ${esc(r0.outcome)} &nbsp;|&nbsp;
+            <b>TLS:</b> ${esc(r0.tls_version || "N/A")} &nbsp;|&nbsp;
+            <b>Key Exchange:</b> ${esc(r0.key_exchange_group || "N/A")} &nbsp;|&nbsp;
+            <b>Hybrid Status:</b> ${esc(r0.hybrid_status || "N/A")}
+          </div>
+          <pre class="code-box">${esc(JSON.stringify(res, null, 2))}</pre>
+        `;
+        ctx.toast("Live TLS scan completed and ingested into CBOM + Risk Engine.");
+      } catch (err) {
+        out.innerHTML = `<div class="alert alert-danger"><b>Blocked / Failed (HTTP ${err.status || "?"}):</b> ${esc(err.message)}</div>`;
+        ctx.toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Launch Live P1 + P2 TLS Scan";
+      }
+    });
+
+    root.querySelectorAll(".view-job-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const res = await api.get(`/scan-jobs/${b.dataset.id}/results`);
+        ctx.openModal(`Scan Job Results (${b.dataset.id.slice(0, 8)})`, `<pre class="code-box">${esc(JSON.stringify(res.items, null, 2))}</pre>`);
+      });
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. SCOPE AUTHORIZATIONS (FR-001, SEC-010, API-040..042)
+  // -------------------------------------------------------------------------
+  async function renderScopes(root, ctx) {
+    const data = await api.get("/scope-authorizations");
+    root.innerHTML = `
+      <div class="grid grid-1-2">
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Request New Scope Authorization</h3></div>
+          <form id="scope-create-form" class="form-stack">
+            <div class="field">
+              <label for="sc-name">Scope Name</label>
+              <input id="sc-name" required placeholder="e.g. Staging DMZ TLS Review" />
+            </div>
+            <div class="field">
+              <label for="sc-cidrs">Allowed CIDRs (comma-separated, max /16)</label>
+              <input id="sc-cidrs" required value="198.51.100.0/24" />
+            </div>
+            <div class="field">
+              <label for="sc-hosts">Allowed Hostnames (comma-separated, optional)</label>
+              <input id="sc-hosts" placeholder="api.example.com, *.example.com" />
+            </div>
+            <div class="field">
+              <label for="sc-ports">Allowed Ports (comma-separated)</label>
+              <input id="sc-ports" value="443, 8443" required />
+            </div>
+            <div class="field">
+              <label for="sc-attest">Written Authorization Attestation (min 15 chars)</label>
+              <textarea id="sc-attest" rows="3" required>Written approval recorded under change ticket CHG-2026-DEMO for authorized PQC scanning.</textarea>
+            </div>
+            <button type="submit" class="btn btn-primary">Submit Scope Request (Pending)</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Scope Authorizations Governance</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Name</th><th>Status</th><th>CIDRs / Hostnames</th><th>Ports</th><th>Window</th><th>Actions</th></tr></thead>
+              <tbody>
+                ${(data.items || []).map((s) => `
+                  <tr>
+                    <td><b>${esc(s.name)}</b><div class="muted">${esc(s.attestation_text.slice(0, 70))}...</div></td>
+                    <td><span class="badge ${s.status === "approved" ? "badge-emerald" : s.status === "pending" ? "badge-medium" : "badge-critical"}">${esc(s.status.toUpperCase())}</span></td>
+                    <td class="mono">${esc((s.allowed_cidrs || []).join(", "))}<div class="muted">${esc((s.allowed_hostnames || []).join(", "))}</div></td>
+                    <td class="mono">${esc((s.allowed_ports || []).join(", "))}</td>
+                    <td class="mono">${esc((s.valid_from || "").slice(0, 10))} &rarr; ${esc((s.valid_until || "").slice(0, 10))}</td>
+                    <td>
+                      ${s.status === "pending" ? `<button class="btn btn-success btn-xs scope-act" data-id="${esc(s.id)}" data-act="approve">Approve</button> <button class="btn btn-danger btn-xs scope-act" data-id="${esc(s.id)}" data-act="reject">Reject</button>` : ""}
+                      ${s.status === "approved" ? `<button class="btn btn-danger btn-xs scope-act" data-id="${esc(s.id)}" data-act="revoke">Revoke</button>` : ""}
+                    </td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelector("#scope-create-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api.post("/scope-authorizations", {
+          name: root.querySelector("#sc-name").value.trim(),
+          allowed_cidrs: root.querySelector("#sc-cidrs").value.split(",").map((x) => x.trim()).filter(Boolean),
+          allowed_hostnames: root.querySelector("#sc-hosts").value.split(",").map((x) => x.trim()).filter(Boolean),
+          allowed_ports: root.querySelector("#sc-ports").value.split(",").map((x) => Number(x.trim())).filter(Boolean),
+          attestation_text: root.querySelector("#sc-attest").value.trim(),
+        });
+        ctx.toast("Scope authorization requested (status: pending).");
+        renderScopes(root, ctx);
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+
+    root.querySelectorAll(".scope-act").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          await api.post(`/scope-authorizations/${b.dataset.id}/${b.dataset.act}`, { comment: `Action ${b.dataset.act} from SOC Dashboard` });
+          ctx.toast(`Scope ${b.dataset.act}d.`);
+          renderScopes(root, ctx);
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. ASSET CBOM & CERTIFICATE ANALYZER (FR-006, FR-091, FR-092, API-062)
+  // -------------------------------------------------------------------------
+  async function renderAssets(root, ctx) {
+    const [assetsData, certsData] = await Promise.all([api.get("/assets"), api.get("/certificates")]);
+
+    root.innerHTML = `
+      <div class="card mb-2">
+        <div class="card-header">
+          <h3 class="card-title">Cryptographic Bill of Materials (CBOM) — ${assetsData.total} Assets</h3>
+          <div class="form-row" style="gap:8px;">
+            <input id="asset-search" placeholder="Search host, IP, owner, tag..." style="min-width:220px;" />
+            <select id="asset-exp-filter">
+              <option value="">All Exposures</option>
+              <option value="internet">Internet</option>
+              <option value="partner">Partner</option>
+              <option value="internal">Internal</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Endpoint</th><th>Exposure / Conf.</th><th>TLS</th><th>Key Exchange (Layer 1)</th><th>Hybrid Status</th><th>Risk</th><th>Owner</th><th>Action</th></tr>
+            </thead>
+            <tbody id="assets-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Deduplicated X.509 Certificate Inventory (${certsData.total})</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Subject</th><th>Public Key</th><th>Signature</th><th>Expires</th></tr></thead>
+              <tbody>
+                ${(certsData.items || []).map((c) => `
+                  <tr>
+                    <td class="mono">${esc(c.subject_dn.slice(0, 42))}</td>
+                    <td class="mono">${esc(c.pubkey_algorithm.toUpperCase())}-${esc(c.pubkey_param)}</td>
+                    <td class="mono">${esc(c.signature_algorithm_name || c.signature_algorithm_oid)}</td>
+                    <td><span class="badge ${c.days_until_expiry <= 30 ? "badge-critical" : "badge-emerald"}">${c.days_until_expiry}d</span></td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Public X.509 PEM Analyzer (API-062 / SEC-017)</h3>
+            <span class="badge badge-critical">Rejects PRIVATE KEY</span>
+          </div>
+          <form id="cert-analyze-form" class="form-stack">
+            <textarea id="cert-pem-input" rows="5" placeholder="Paste -----BEGIN CERTIFICATE----- ... (or test PRIVATE KEY rejection)"></textarea>
+            <div style="display:flex;gap:8px;">
+              <button type="submit" class="btn btn-primary btn-sm">Analyze Certificate</button>
+              <button type="button" class="btn btn-danger btn-sm" id="test-privkey-reject">Test Private Key Block</button>
+            </div>
+          </form>
+          <div id="cert-analyze-result" class="mt-2"></div>
+        </div>
+      </div>
+    `;
+
+    function drawRows() {
+      const q = root.querySelector("#asset-search").value.toLowerCase();
+      const exp = root.querySelector("#asset-exp-filter").value;
+      const rows = (assetsData.items || []).filter((a) => {
+        if (exp && a.exposure !== exp) return false;
+        if (q && !`${a.hostname || ""} ${a.ip_address} ${a.owner_label || ""} ${(a.tags || []).join(" ")}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      root.querySelector("#assets-tbody").innerHTML = rows.map((a) => `
+        <tr>
+          <td>
+            <b>${esc(a.hostname || a.ip_address)}:${a.port}</b>
+            <div class="mono muted">${esc(a.ip_address)} • ${(a.tags || []).map((t) => `#${esc(t)}`).join(" ")}</div>
+          </td>
+          <td><span class="badge badge-informational">${esc(a.exposure)}</span> <span class="mono muted">${a.confidentiality_years ?? "def"}y</span></td>
+          <td class="mono">${esc(a.tls_version || "N/A")}</td>
+          <td>${kexBadge(a.key_exchange_class, a.key_exchange_group)}</td>
+          <td class="mono">${esc(a.hybrid_status)}</td>
+          <td>${riskBadge(a.risk_classification)} <span class="mono">${a.max_risk_score}</span></td>
+          <td>${esc(a.owner_label || "-")}</td>
+          <td><button class="btn btn-secondary btn-xs asset-detail-btn" data-id="${esc(a.id)}">Detail</button></td>
+        </tr>
+      `).join("");
+
+      root.querySelectorAll(".asset-detail-btn").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const d = await api.get(`/assets/${b.dataset.id}`);
+          ctx.openModal(`CBOM Asset Detail — ${d.hostname || d.ip_address}:${d.port}`, `
+            <div class="grid grid-2 mb-2">
+              <div>
+                <div class="muted">Endpoint &amp; Context</div>
+                <div class="mono mt-1">IP: ${esc(d.ip_address)}:${d.port}<br>Exposure: ${esc(d.exposure)} | Criticality: ${d.criticality}/5 | Conf: ${d.confidentiality_years}y<br>Banner: ${esc(d.software_banner || "N/A")} ${evBadge(d.asset_type_evidence)}</div>
+              </div>
+              <div>
+                <div class="muted">Observed Handshake</div>
+                <div class="mono mt-1">TLS: ${esc(d.tls_version)}<br>Cipher: ${esc(d.cipher_suite)}<br>Group: ${esc(d.key_exchange_group)} (${esc(d.hybrid_status)})</div>
+              </div>
+            </div>
+            <h4>Findings (${d.findings.length})</h4>
+            ${d.findings.map((f) => `
+              <div class="card mb-1">
+                <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <b>${esc(f.title)}</b>
+                  <div>${evBadge(f.evidence_type)} ${riskBadge(f.assessment?.classification)} <span class="mono">${f.assessment?.score ?? 0}</span></div>
+                </div>
+                <div class="muted mt-1">${esc(f.description)}</div>
+              </div>
+            `).join("")}
+            <h4 class="mt-2">Certificate Chain (${d.certificates.length})</h4>
+            <pre class="code-box">${esc(JSON.stringify(d.certificates, null, 2))}</pre>
+          `);
+        });
+      });
+    }
+
+    drawRows();
+    root.querySelector("#asset-search").addEventListener("input", drawRows);
+    root.querySelector("#asset-exp-filter").addEventListener("change", drawRows);
+
+    root.querySelector("#test-privkey-reject").addEventListener("click", () => {
+      root.querySelector("#cert-pem-input").value = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC...\n-----END PRIVATE KEY-----";
+      root.querySelector("#cert-analyze-form").requestSubmit();
+    });
+
+    root.querySelector("#cert-analyze-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = root.querySelector("#cert-analyze-result");
+      try {
+        const res = await api.post("/certificates/analyze", { pem: root.querySelector("#cert-pem-input").value });
+        box.innerHTML = `<div class="alert alert-success mb-1">Public certificate parsed successfully.</div><pre class="code-box">${esc(JSON.stringify(res, null, 2))}</pre>`;
+      } catch (err) {
+        box.innerHTML = `<div class="alert alert-danger"><b>Rejected (HTTP ${err.status}):</b> ${esc(err.message)}</div>`;
+      }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. FINDINGS & TRANSPARENT 8-FACTOR QUANTUM RISK ENGINE (Module C)
+  // -------------------------------------------------------------------------
+  async function renderFindings(root, ctx) {
+    const data = await api.get("/findings?page_size=100");
+    root.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Prioritized Cryptographic Findings (${data.total})</h3>
+          <div class="form-row" style="gap:8px;">
+            <select id="find-layer-filter">
+              <option value="">All Layers</option>
+              <option value="key_exchange">Key Exchange (HNDL)</option>
+              <option value="authentication">Authentication (Cert)</option>
+              <option value="classical_weakness">Classical Weakness</option>
+            </select>
+            <select id="find-risk-filter">
+              <option value="">All Risks</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+              <option value="informational">Informational</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" id="recompute-risk-btn">Recompute Risk Scores</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Score / Risk</th><th>Layer</th><th>Asset</th><th>Finding</th><th>Evidence</th><th>Status</th><th>Inspect</th></tr></thead>
+            <tbody id="findings-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    function draw() {
+      const layer = root.querySelector("#find-layer-filter").value;
+      const risk = root.querySelector("#find-risk-filter").value;
+      const rows = (data.items || []).filter((f) => {
+        if (layer && f.layer !== layer) return false;
+        if (risk && (f.assessment?.classification || "") !== risk) return false;
+        return true;
+      });
+      root.querySelector("#findings-tbody").innerHTML = rows.map((f) => `
+        <tr>
+          <td>${riskBadge(f.assessment?.classification)} <span class="mono"><b>${f.assessment?.score ?? 0}</b></span></td>
+          <td class="mono">${esc(f.layer)}</td>
+          <td class="mono">${esc(f.asset_hostname || f.asset_ip)}:${f.asset_port}</td>
+          <td><b>${esc(f.title)}</b><div class="muted mono">${esc(f.rule_id)} • ${esc(f.verdict_status)}</div></td>
+          <td>${evBadge(f.evidence_type)} <span class="muted">(${esc(f.confidence)})</span></td>
+          <td><span class="badge badge-informational">${esc(f.status)}</span></td>
+          <td><button class="btn btn-primary btn-xs inspect-finding-btn" data-id="${esc(f.id)}">Risk Breakdown</button></td>
+        </tr>
+      `).join("");
+
+      root.querySelectorAll(".inspect-finding-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          const f = data.items.find((x) => x.id === b.dataset.id);
+          if (!f) return;
+          ctx.openModal(`Finding & 8-Factor Risk Breakdown (Model v${f.assessment?.model_version || "1.0"})`, `
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;" class="mb-2">
+              ${riskBadge(f.assessment?.classification)}
+              <span class="badge badge-cyan mono">Score: ${f.assessment?.score ?? 0} / 100</span>
+              ${evBadge(f.evidence_type)}
+              <span class="badge badge-informational mono">${esc(f.verdict_status)}</span>
+            </div>
+            <p>${esc(f.description)}</p>
+            <h4>Transparent Factor Breakdown (SRS Section 14.3.1 / FR-041)</h4>
+            ${factorBarsHtml(f.assessment?.factors)}
+            ${(f.assessment?.assumptions || []).length ? `<div class="alert alert-warning mt-2"><b>Rules &amp; Assumptions Applied:</b><br>${f.assessment.assumptions.map((a) => `• ${esc(a)}`).join("<br>")}</div>` : ""}
+            <div class="alert alert-info mt-2"><b>Assessment Limitations (FR-048):</b> ${esc(f.assessment?.limitations || "")}</div>
+            <h4 class="mt-2">Update Finding Status (FR-030 Mandatory Audit Justification)</h4>
+            <form id="finding-status-form" class="form-row">
+              <select id="fs-status">
+                <option value="open" ${f.status === "open" ? "selected" : ""}>open</option>
+                <option value="accepted_risk" ${f.status === "accepted_risk" ? "selected" : ""}>accepted_risk</option>
+                <option value="false_positive" ${f.status === "false_positive" ? "selected" : ""}>false_positive</option>
+                <option value="remediated" ${f.status === "remediated" ? "selected" : ""}>remediated</option>
+              </select>
+              <input id="fs-reason" style="flex:2;" placeholder="Mandatory justification (>= 10 chars)..." value="${esc(f.status_reason || "")}" />
+              <button type="submit" class="btn btn-primary btn-sm">Save Status</button>
+            </form>
+            <h4 class="mt-2">Raw Observed Evidence (FR-028)</h4>
+            <pre class="code-box">${esc(JSON.stringify(f.evidence, null, 2))}</pre>
+          `, (modalBody) => {
+            modalBody.querySelector("#finding-status-form").addEventListener("submit", async (e) => {
+              e.preventDefault();
+              try {
+                await api.patch(`/findings/${f.id}/status`, {
+                  status: modalBody.querySelector("#fs-status").value,
+                  reason: modalBody.querySelector("#fs-reason").value,
+                });
+                ctx.closeModal();
+                ctx.toast("Finding status updated and audit-logged.");
+                renderFindings(root, ctx);
+              } catch (err) {
+                ctx.toast(err.message, true);
+              }
+            });
+          });
+        });
+      });
+    }
+
+    draw();
+    root.querySelector("#find-layer-filter").addEventListener("change", draw);
+    root.querySelector("#find-risk-filter").addEventListener("change", draw);
+    root.querySelector("#recompute-risk-btn").addEventListener("click", async () => {
+      const r = await api.post("/assessments/run");
+      ctx.toast(`Recomputed ${r.recomputed_findings} assessments (model v${r.model_version}).`);
+      renderFindings(root, ctx);
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. PQC LAB & HYBRID LAB (Modules D & E: FIPS 203/204, E1 TLS, E2 Demo)
+  // -------------------------------------------------------------------------
+  async function renderPqcLab(root, ctx) {
+    const [algData, keysData] = await Promise.all([api.get("/pqc/algorithms"), api.get("/pqc/keys")]);
+
+    root.innerHTML = `
+      <div class="alert alert-info mb-2" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div><b>Active PQC Provider:</b> <span class="mono">${esc(algData.provider)} (${esc(algData.provider_version)})</span> • All lab keys flagged <span class="mono">lab-only</span> &amp; envelope-encrypted (AES-256-GCM).</div>
+        <button class="btn btn-success btn-sm" id="run-kat-btn">Run FIPS 203/204 Self-Test (FR-058)</button>
+      </div>
+      <div id="kat-result" class="mb-2"></div>
+
+      <div class="grid grid-2 mb-2">
+        <!-- Module E2: Custom Hybrid Key Establishment Demo -->
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Module E2: Custom Hybrid Key-Establishment Demo</h3>
+            <span class="badge badge-purple">X25519 + ML-KEM-768 + HKDF</span>
+          </div>
+          <div class="alert alert-warning mb-2">
+            <b>Mandatory Notice (FR-063):</b> Custom demonstration — not a standards-compliant TLS implementation and not security-reviewed.
+          </div>
+          <form id="hybrid-demo-form" class="form-stack">
+            <div class="form-row">
+              <div class="field">
+                <label>PQC KEM (FIPS 203)</label>
+                <select id="hd-kem">
+                  <option value="ML-KEM-768" selected>ML-KEM-768 (NIST L3)</option>
+                  <option value="ML-KEM-512">ML-KEM-512 (NIST L1)</option>
+                  <option value="ML-KEM-1024">ML-KEM-1024 (NIST L5)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>KDF (RFC 5869)</label>
+                <select id="hd-kdf">
+                  <option value="HKDF-SHA256" selected>HKDF-SHA256</option>
+                  <option value="HKDF-SHA384">HKDF-SHA384</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label>Test Payload (encrypted via AES-256-GCM with 96-bit unique nonce)</label>
+              <input id="hd-msg" value="Confidential financial settlement protected by X25519 + ML-KEM-768" />
+            </div>
+            <button type="submit" class="btn btn-primary">Execute Live Hybrid Key Exchange &amp; AEAD</button>
+          </form>
+          <div id="hybrid-demo-out" class="mt-2"></div>
+        </div>
+
+        <!-- Module E1: Standards-Aligned Hybrid TLS Policy & Downgrade Lab -->
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Module E1: Hybrid TLS Policy &amp; Downgrade Lab</h3>
+            <span class="badge badge-cyan">Fail-Closed Enforcement</span>
+          </div>
+          <p class="muted mb-2">Tests classical-only, hybrid-preferred, hybrid-required, and active downgrade proxy stripping hybrid key shares (FR-060, FR-064, FR-065).</p>
+          <form id="tls-lab-form" class="form-stack">
+            <div class="form-row">
+              <div class="field">
+                <label>Client Policy</label>
+                <select id="e1-client">
+                  <option value="hybrid-required" selected>hybrid-required (Fail Closed)</option>
+                  <option value="hybrid-preferred">hybrid-preferred</option>
+                  <option value="classical-only">classical-only</option>
+                  <option value="pqc-only">pqc-only</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Server Configuration</label>
+                <select id="e1-server">
+                  <option value="hybrid-preferred" selected>hybrid-preferred</option>
+                  <option value="classical-only">classical-only</option>
+                  <option value="hybrid-required">hybrid-required</option>
+                  <option value="pqc-only">pqc-only</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" id="e1-downgrade" /> Simulate Active MITM Downgrade (strip hybrid key_share)
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" id="e1-fallback" /> Explicit allow_classical_fallback
+              </label>
+            </div>
+            <button type="submit" class="btn btn-secondary">Run Hybrid TLS Lab Case</button>
+          </form>
+          <div id="tls-lab-out" class="mt-2"></div>
+        </div>
+      </div>
+
+      <!-- Module D: FIPS 203 KEM & FIPS 204 ML-DSA Interactive Key & Signature Lab -->
+      <div class="grid grid-2">
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Module D: Generate Envelope-Encrypted Lab Keypair</h3></div>
+          <form id="pqc-keygen-form" class="form-row mb-2">
+            <div class="field">
+              <label>Algorithm</label>
+              <select id="kg-alg">
+                <option value="ML-KEM-768">ML-KEM-768 (FIPS 203 KEM)</option>
+                <option value="ML-KEM-1024">ML-KEM-1024 (FIPS 203 KEM)</option>
+                <option value="ML-DSA-65">ML-DSA-65 (FIPS 204 Signature)</option>
+                <option value="ML-DSA-87">ML-DSA-87 (FIPS 204 Signature)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Label</label>
+              <input id="kg-label" value="Showcase Lab Key" required />
+            </div>
+            <button type="submit" class="btn btn-primary">Generate Keypair</button>
+          </form>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Label</th><th>Algorithm</th><th>PubKey Size</th><th>SHA-256</th><th>Action</th></tr></thead>
+              <tbody>
+                ${(keysData.items || []).map((k) => `
+                  <tr>
+                    <td><b>${esc(k.label)}</b> <span class="badge badge-informational">lab-only</span></td>
+                    <td class="mono">${esc(k.algorithm)}</td>
+                    <td class="mono">${k.public_key_bytes} B</td>
+                    <td class="mono">${esc(k.public_key_sha256.slice(0, 14))}...</td>
+                    <td>
+                      ${k.purpose === "kem"
+                        ? `<button class="btn btn-secondary btn-xs test-kem-btn" data-id="${esc(k.id)}" data-alg="${esc(k.algorithm)}" data-pk="${esc(k.public_key_b64)}">Encaps + Decaps</button>`
+                        : `<button class="btn btn-secondary btn-xs test-sig-btn" data-id="${esc(k.id)}" data-alg="${esc(k.algorithm)}" data-pk="${esc(k.public_key_b64)}">Sign + Verify</button>`
+                      }
+                    </td>
+                  </tr>
+                `).join("") || `<tr><td colspan="5" class="muted">Generate an ML-KEM-768 or ML-DSA-65 keypair to run live operations.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Live PQC Primitive Execution Output</h3></div>
+          <div id="pqc-op-out">
+            <div class="alert alert-info">
+              Generate a keypair on the left, then click <b>Encaps + Decaps</b> (FIPS 203 ML-KEM) or <b>Sign + Verify</b> (FIPS 204 ML-DSA)
+              to verify live key agreement and digital signatures (private key never leaves server memory).
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelector("#run-kat-btn").addEventListener("click", async () => {
+      const box = root.querySelector("#kat-result");
+      box.innerHTML = `<div class="alert alert-info">Running FIPS 203 ML-KEM-768 + FIPS 204 ML-DSA-65 self-test...</div>`;
+      const res = await api.post("/pqc/self-test");
+      box.innerHTML = `<div class="alert ${res.passed ? "alert-success" : "alert-danger"}">
+        <b>Self-Test ${res.passed ? "PASSED" : "FAILED"}</b> in ${res.elapsed_ms} ms —
+        ML-KEM-768 (1184B pk / 1088B ct): ${res.ml_kem_768_ok ? "OK" : "FAIL"} •
+        ML-DSA-65 (Sign + Verify + Tamper Reject): ${res.ml_dsa_65_ok ? "OK" : "FAIL"}
+      </div>`;
+    });
+
+    root.querySelector("#hybrid-demo-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = root.querySelector("#hybrid-demo-out");
+      const res = await api.post("/pqc/hybrid-demo/run", {
+        kem: root.querySelector("#hd-kem").value,
+        classical: "X25519",
+        kdf: root.querySelector("#hd-kdf").value,
+        message: root.querySelector("#hd-msg").value,
+      });
+      box.innerHTML = `
+        <div class="alert alert-success mb-1">
+          <b>Keys Match:</b> ${res.keys_match} • <b>AES-256-GCM Roundtrip:</b> ${res.aead_roundtrip_ok} •
+          <b>Total Time:</b> ${res.timings_ms.total} ms • <b>Wire KEX Bytes:</b> ${res.sizes_bytes.total_hybrid_key_exchange_bytes} B
+        </div>
+        <pre class="code-box">${esc(JSON.stringify(res, null, 2))}</pre>
+      `;
+    });
+
+    root.querySelector("#tls-lab-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = root.querySelector("#tls-lab-out");
+      const res = await api.post("/lab/tls-tests", {
+        client_config: root.querySelector("#e1-client").value,
+        server_config: root.querySelector("#e1-server").value,
+        simulate_downgrade_strip: root.querySelector("#e1-downgrade").checked,
+        allow_classical_fallback: root.querySelector("#e1-fallback").checked,
+      });
+      const ok = res.outcome === "handshake_succeeded";
+      box.innerHTML = `
+        <div class="alert ${ok ? "alert-success" : "alert-warning"} mb-1">
+          <b>Outcome:</b> ${esc(res.outcome)} • <b>Selected Group:</b> ${esc(res.selected_group || "NONE (Aborted)")} •
+          <b>ClientHello:</b> ${res.transcript_sizes_bytes.client_hello} B • <b>RTT:</b> ${res.rtt_ms} ms
+        </div>
+        <pre class="code-box">${esc(JSON.stringify(res, null, 2))}</pre>
+      `;
+    });
+
+    root.querySelector("#pqc-keygen-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const alg = root.querySelector("#kg-alg").value;
+      try {
+        await api.post("/pqc/keys", {
+          algorithm: alg,
+          purpose: alg.startsWith("ML-KEM") ? "kem" : "sig",
+          label: root.querySelector("#kg-label").value.trim(),
+        });
+        ctx.toast(`Generated envelope-encrypted ${alg} lab keypair.`);
+        renderPqcLab(root, ctx);
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+
+    root.querySelectorAll(".test-kem-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const enc = await api.post("/pqc/kem/encapsulate", { algorithm: b.dataset.alg, public_key_b64: b.dataset.pk });
+        const dec = await api.post("/pqc/kem/decapsulate", { key_id: b.dataset.id, ciphertext_b64: enc.ciphertext_b64 });
+        const match = enc.shared_secret_fingerprint === dec.shared_secret_fingerprint;
+        root.querySelector("#pqc-op-out").innerHTML = `
+          <div class="alert ${match ? "alert-success" : "alert-danger"} mb-1">
+            <b>${esc(b.dataset.alg)} Encaps/Decaps Shared Secret Match: ${match}</b> (${enc.ciphertext_bytes} B ciphertext)
+          </div>
+          <pre class="code-box">${esc(JSON.stringify({ encapsulate: enc, decapsulate: dec }, null, 2))}</pre>
+        `;
+      });
+    });
+
+    root.querySelectorAll(".test-sig-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const msgB64 = btoa("AntiQ FIPS 204 ML-DSA-65 Live Digital Signature Verification");
+        const signed = await api.post("/pqc/sign", { key_id: b.dataset.id, message_b64: msgB64, context: "antiq-showcase" });
+        const verified = await api.post("/pqc/verify", {
+          algorithm: b.dataset.alg,
+          public_key_b64: b.dataset.pk,
+          message_b64: msgB64,
+          signature_b64: signed.signature_b64,
+          context: "antiq-showcase",
+        });
+        const tamper = await api.post("/pqc/verify", {
+          algorithm: b.dataset.alg,
+          public_key_b64: b.dataset.pk,
+          message_b64: btoa("TAMPERED MESSAGE"),
+          signature_b64: signed.signature_b64,
+          context: "antiq-showcase",
+        });
+        root.querySelector("#pqc-op-out").innerHTML = `
+          <div class="alert ${verified.valid && !tamper.valid ? "alert-success" : "alert-danger"} mb-1">
+            <b>${esc(b.dataset.alg)} Signature Valid: ${verified.valid}</b> • Tampered Message Rejected: ${!tamper.valid} (${signed.signature_bytes} B signature)
+          </div>
+          <pre class="code-box">${esc(JSON.stringify({ sign: { signature_bytes: signed.signature_bytes }, verify_original: verified, verify_tampered: tamper }, null, 2))}</pre>
+        `;
+      });
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 7. PQC MIGRATION BOARD & WAVE ROADMAP (Module F)
+  // -------------------------------------------------------------------------
+  async function renderMigration(root, ctx) {
+    const [recData, catData] = await Promise.all([
+      api.get("/migration/recommendations"),
+      api.get("/migration/catalog"),
+    ]);
+
+    const cols = ["not_started", "planned", "in_progress", "validated", "done"];
+    const byCol = Object.fromEntries(cols.map((c) => [c, []]));
+    (recData.items || []).forEach((r) => {
+      const k = byCol[r.status] ? r.status : "not_started";
+      byCol[k].push(r);
+    });
+
+    root.innerHTML = `
+      <div class="card mb-2">
+        <div class="card-header">
+          <h3 class="card-title">PQC Migration Kanban Board (${recData.total} Tracked Items • Catalog v${esc(catData.version)})</h3>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-primary btn-sm" id="gen-roadmap-btn">Generate 3-Wave Roadmap</button>
+            <button class="btn btn-secondary btn-sm" id="view-catalog-btn">View Rule Catalog</button>
+          </div>
+        </div>
+        <div class="kanban-grid">
+          ${cols.map((col) => `
+            <div class="kanban-col">
+              <div class="kanban-col-head">
+                <span>${esc(col.replace("_", " "))}</span>
+                <span class="badge badge-cyan">${byCol[col].length}</span>
+              </div>
+              ${byCol[col].map((r) => `
+                <div class="kanban-card">
+                  <div style="display:flex;justify-content:space-between;gap:4px;margin-bottom:4px;">
+                    <span class="badge badge-informational">Wave ${r.wave || "-"}</span>
+                    ${riskBadge(r.risk_classification)}
+                  </div>
+                  <div class="kanban-card-title">${esc(r.title)}</div>
+                  <div class="mono muted">${esc(r.asset_hostname || r.asset_ip)}</div>
+                  <div class="muted mt-1">Target: <span style="color:var(--cyan)">${esc(r.candidate_replacement)}</span></div>
+                  ${r.incompatibility_note ? `<div class="badge badge-critical mt-1" style="white-space:normal;">${esc(r.incompatibility_note)}</div>` : ""}
+                  <div class="mt-1">
+                    <select class="mig-status-sel" data-id="${esc(r.id)}" style="width:100%;padding:4px 6px;font-size:11.5px;">
+                      ${["not_started", "planned", "in_progress", "validated", "done", "blocked"].map((st) => `<option value="${st}" ${r.status === st ? "selected" : ""}>${st}</option>`).join("")}
+                    </select>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          `).join("")}
+        </div>
+      </div>
+      <div id="roadmap-output"></div>
+    `;
+
+    root.querySelectorAll(".mig-status-sel").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        try {
+          await api.patch(`/migration/recommendations/${sel.dataset.id}`, { status: sel.value });
+          ctx.toast(`Migration item moved to '${sel.value}'.`);
+          renderMigration(root, ctx);
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
+    });
+
+    root.querySelector("#gen-roadmap-btn").addEventListener("click", async () => {
+      const rm = await api.post("/migration/roadmap", { waves: 3 });
+      root.querySelector("#roadmap-output").innerHTML = `
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Generated Prioritized 3-Wave PQC Migration Roadmap</h3></div>
+          <div class="grid grid-3">
+            ${rm.waves.map((w) => `
+              <div class="card" style="background:var(--bg-0);">
+                <div class="badge badge-cyan mb-1">Wave ${w.wave} (${w.item_count} items)</div>
+                <p class="muted">${esc(w.label)}</p>
+                ${w.items.map((it) => `<div class="mono" style="padding:5px 0;border-top:1px solid var(--border);">${esc(it.asset_hostname || it.asset_ip)} &rarr; ${esc(it.candidate_replacement)}</div>`).join("")}
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    });
+
+    root.querySelector("#view-catalog-btn").addEventListener("click", () => {
+      ctx.openModal(`Versioned PQC Migration Rule Catalog (v${catData.version})`, `<pre class="code-box">${esc(JSON.stringify(catData, null, 2))}</pre>`);
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 8. PERFORMANCE BENCHMARKS (Module G: FR-080..FR-087)
+  // -------------------------------------------------------------------------
+  async function renderBenchmarks(root, ctx) {
+    const data = await api.get("/benchmarks");
+    const latest = (data.items || [])[0];
+
+    root.innerHTML = `
+      <div class="alert alert-warning mb-2">
+        <b>Environment-Specific Notice (FR-087):</b> Benchmark latencies depend on CPU architecture, runtime, and provider implementation.
+        Use for comparative capacity planning, not absolute hardware guarantees.
+      </div>
+
+      <div class="card mb-2">
+        <div class="card-header"><h3 class="card-title">Execute Live Reproducible Benchmark Suite</h3></div>
+        <form id="bench-form" class="form-row">
+          <div class="field">
+            <label>Benchmark Suite</label>
+            <select id="bench-suite">
+              <option value="primitives">Cryptographic Primitives (X25519, ECDH, Ed25519, RSA-2048, ML-KEM-768, ML-DSA-65)</option>
+              <option value="tls">TLS 1.3 Handshake Overhead (Classical vs Hybrid X25519MLKEM768 vs PQC-Only)</option>
+              <option value="throughput">AES-256-GCM Bulk Throughput (Confirms Hybrid Affects Handshake Only)</option>
+            </select>
+          </div>
+          <div class="field" style="max-width:130px;">
+            <label>Samples (min 30 rec.)</label>
+            <input id="bench-iters" type="number" value="30" min="5" max="100" />
+          </div>
+          <button type="submit" class="btn btn-primary" id="bench-run-btn">Run Live Benchmark</button>
+          ${latest ? `<button type="button" class="btn btn-secondary" id="bench-csv-btn" data-id="${esc(latest.run_id)}">Export Latest CSV</button>` : ""}
+        </form>
+      </div>
+
+      ${latest ? `
+        <div class="grid grid-2 mb-2">
+          <div class="card">
+            <div class="card-header"><h3 class="card-title">Mean Latency / Throughput Comparison</h3><span class="badge badge-cyan mono">${esc(latest.category)}</span></div>
+            ${charts.horizontalBars(
+              latest.records.map((r) => ({ label: `${r.algorithm} (${r.metric})`, value: r.mean, decimals: 3 })),
+              latest.records[0]?.unit || "ms",
+              (it) => (it.label.includes("ML-") || it.label.includes("Hybrid") ? "#22d3ee" : "#a855f7")
+            )}
+          </div>
+          <div class="card">
+            <div class="card-header"><h3 class="card-title">Wire Artifact Sizes (Bytes — FR-084)</h3></div>
+            ${charts.horizontalBars(
+              latest.records
+                .filter((r, idx, arr) => arr.findIndex((x) => x.algorithm === r.algorithm) === idx)
+                .map((r) => ({
+                  label: r.algorithm,
+                  value: r.sizes_bytes?.total_handshake_bytes || r.sizes_bytes?.signature || r.sizes_bytes?.public_key || r.sizes_bytes?.chunk_bytes || 0,
+                  decimals: 0,
+                })),
+              "bytes",
+              (it) => (it.label.includes("ML-") || it.label.includes("Hybrid") ? "#f59e0b" : "#10b981")
+            )}
+            <div class="muted mt-2 mono">Env: ${esc(latest.environment?.cpu_model || "")} • ${esc(latest.environment?.os || "")} • ${esc(latest.environment?.pqc_provider || "")}</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Statistical Raw Metrics (Run ${esc(latest.run_id.slice(0, 8))})</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Algorithm</th><th>Metric</th><th>Samples</th><th>Mean</th><th>Median</th><th>p95</th><th>p99</th><th>StdDev</th><th>Sizes (B)</th></tr></thead>
+              <tbody>
+                ${latest.records.map((r) => `
+                  <tr>
+                    <td><b>${esc(r.algorithm)}</b></td>
+                    <td class="mono">${esc(r.metric)}</td>
+                    <td class="mono">${r.sample_count}</td>
+                    <td class="mono">${r.mean} ${esc(r.unit)}</td>
+                    <td class="mono">${r.median}</td>
+                    <td class="mono">${r.p95}</td>
+                    <td class="mono">${r.p99}</td>
+                    <td class="mono">${r.stddev}</td>
+                    <td class="mono">${esc(JSON.stringify(r.sizes_bytes))}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ""}
+    `;
+
+    root.querySelector("#bench-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = root.querySelector("#bench-run-btn");
+      btn.disabled = true;
+      btn.textContent = "Measuring Host Cryptography...";
+      try {
+        await api.post("/benchmarks", {
+          suite: root.querySelector("#bench-suite").value,
+          iterations: Number(root.querySelector("#bench-iters").value),
+          warmup: 3,
+        });
+        ctx.toast("Live benchmark completed and persisted.");
+        renderBenchmarks(root, ctx);
+      } catch (err) {
+        ctx.toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Run Live Benchmark";
+      }
+    });
+
+    const csvBtn = root.querySelector("#bench-csv-btn");
+    if (csvBtn) {
+      csvBtn.addEventListener("click", async () => {
+        const info = await api.downloadFile(`/benchmarks/${csvBtn.dataset.id}/export`, "antiq_benchmark.csv");
+        ctx.toast(`Downloaded ${info.filename} (SHA-256: ${info.sha256.slice(0, 14)}...)`);
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 9. REPORTS (PDF/CSV) & TAMPER-EVIDENT AUDIT LOGS (Module I)
+  // -------------------------------------------------------------------------
+  async function renderReports(root, ctx) {
+    const [repData, auditData] = await Promise.all([
+      api.get("/reports"),
+      api.get("/audit-logs?page_size=40").catch(() => ({ items: [], total: 0, forbidden: true })),
+    ]);
+
+    root.innerHTML = `
+      <div class="card mb-2">
+        <div class="card-header">
+          <h3 class="card-title">Generate Audit-Ready Reports (PDF &amp; Formula-Safe CSV)</h3>
+          <span class="badge badge-emerald">SHA-256 Verified • Secret Redaction Gate (FR-102)</span>
+        </div>
+        <form id="report-gen-form" class="form-row">
+          <div class="field">
+            <label>Report Type (FR-100)</label>
+            <select id="rep-type">
+              <option value="executive">Executive Summary Report</option>
+              <option value="technical_vulnerability">Technical Vulnerability Report</option>
+              <option value="cbom_inventory">Cryptographic Inventory (CBOM)</option>
+              <option value="quantum_risk">Quantum Risk Assessment Report</option>
+              <option value="pqc_migration">PQC Migration Roadmap Report</option>
+              <option value="benchmark">Performance Benchmark Report</option>
+            </select>
+          </div>
+          <div class="field" style="max-width:140px;">
+            <label>Format</label>
+            <select id="rep-fmt">
+              <option value="pdf">PDF (ReportLab)</option>
+              <option value="csv">CSV (Formula-Safe)</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary">Generate Report</button>
+        </form>
+
+        <div class="table-wrap mt-2">
+          <table>
+            <thead><tr><th>Type</th><th>Format</th><th>Size</th><th>SHA-256 Integrity Digest</th><th>Generated</th><th>Download</th></tr></thead>
+            <tbody>
+              ${(repData.items || []).map((r) => `
+                <tr>
+                  <td><b>${esc(r.type.replace(/_/g, " ").toUpperCase())}</b></td>
+                  <td class="mono">${esc(r.format.toUpperCase())}</td>
+                  <td class="mono">${(r.file_size_bytes / 1024).toFixed(1)} KB</td>
+                  <td class="mono">${esc((r.sha256 || "").slice(0, 28))}...</td>
+                  <td class="mono">${esc((r.generated_at || "").replace("T", " ").slice(0, 19))}</td>
+                  <td><button class="btn btn-success btn-xs dl-rep-btn" data-id="${esc(r.id)}" data-fmt="${esc(r.format)}">Download</button></td>
+                </tr>
+              `).join("") || `<tr><td colspan="6" class="muted">Generate a PDF or CSV report above.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Append-Only Hash-Chained Audit Log (FR-103 / API-122)</h3>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-success btn-sm" id="verify-chain-btn">Verify SHA-256 Hash Chain</button>
+            <button class="btn btn-secondary btn-sm" id="export-audit-btn">Export Audit CSV</button>
+          </div>
+        </div>
+        <div id="chain-verify-out" class="mb-2"></div>
+        ${auditData.forbidden ? `<div class="alert alert-warning">Audit logs require <b>org_admin</b> or <b>auditor</b> role (RBAC SEC-006 enforced).</div>` : `
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>ID</th><th>Timestamp (UTC)</th><th>Action</th><th>Outcome</th><th>Source IP</th><th>Entry Hash</th></tr></thead>
+              <tbody>
+                ${(auditData.items || []).map((a) => `
+                  <tr>
+                    <td class="mono">#${a.id}</td>
+                    <td class="mono">${esc(a.occurred_at.replace("T", " ").slice(0, 19))}</td>
+                    <td class="mono"><b>${esc(a.action)}</b></td>
+                    <td><span class="badge ${a.outcome === "success" ? "badge-emerald" : "badge-critical"}">${esc(a.outcome)}</span></td>
+                    <td class="mono">${esc(a.source_ip || "-")}</td>
+                    <td class="mono muted">${esc(a.entry_hash)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    `;
+
+    root.querySelector("#report-gen-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api.post("/reports", {
+          type: root.querySelector("#rep-type").value,
+          format: root.querySelector("#rep-fmt").value,
+        });
+        ctx.toast(`Report generated (SHA-256: ${res.sha256.slice(0, 14)}...)`);
+        renderReports(root, ctx);
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+
+    root.querySelectorAll(".dl-rep-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          const info = await api.downloadFile(`/reports/${b.dataset.id}/download`, `antiq_report.${b.dataset.fmt}`);
+          ctx.toast(`Downloaded ${info.filename}`);
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
+    });
+
+    root.querySelector("#verify-chain-btn").addEventListener("click", async () => {
+      try {
+        const v = await api.get("/audit-logs/verify");
+        root.querySelector("#chain-verify-out").innerHTML = `
+          <div class="alert ${v.valid ? "alert-success" : "alert-danger"}">
+            <b>Hash-Chain Verification: ${v.valid ? "INTACT (NO TAMPERING DETECTED)" : `BROKEN AT ENTRY #${v.first_broken_id}`}</b>
+            — Verified ${v.entries_verified} chained SHA-256 audit records.
+          </div>
+        `;
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+
+    root.querySelector("#export-audit-btn").addEventListener("click", async () => {
+      try {
+        const info = await api.downloadFile("/audit-logs/export", "antiq_audit_logs.csv");
+        ctx.toast(`Exported ${info.filename} (export event itself audited per API-121).`);
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 10. RBAC, MFA & ORGANIZATION SETTINGS (API-006, API-010..021)
+  // -------------------------------------------------------------------------
+  async function renderSettings(root, ctx) {
+    const [org, usersData, rolesData] = await Promise.all([
+      api.get("/organization"),
+      api.get("/users").catch(() => ({ items: [], forbidden: true })),
+      api.get("/roles").catch(() => ({ roles: [], forbidden: true })),
+    ]);
+
+    root.innerHTML = `
+      <div class="grid grid-2 mb-2">
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">Organization Risk Settings (API-021)</h3></div>
+          <form id="org-settings-form" class="form-stack">
+            <div class="field">
+              <label>Organization Name</label>
+              <input id="org-name" value="${esc(org.name)}" />
+            </div>
+            <div class="field">
+              <label>Default Data Confidentiality Lifetime (Years)</label>
+              <input id="org-conf-years" type="number" min="0" max="100" value="${org.default_confidentiality_years}" />
+            </div>
+            <div class="form-row">
+              <div class="field"><label>Critical &ge;</label><input id="th-crit" type="number" value="${org.scoring_thresholds.critical}" /></div>
+              <div class="field"><label>High &ge;</label><input id="th-high" type="number" value="${org.scoring_thresholds.high}" /></div>
+              <div class="field"><label>Medium &ge;</label><input id="th-med" type="number" value="${org.scoring_thresholds.medium}" /></div>
+              <div class="field"><label>Low &ge;</label><input id="th-low" type="number" value="${org.scoring_thresholds.low}" /></div>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Organization Settings</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3 class="card-title">TOTP Multi-Factor Authentication (SEC-004 / RFC 6238)</h3></div>
+          <p class="muted mb-2">Enroll an authenticator app (Google Authenticator / Authy). Secret is stored envelope-encrypted with AES-256-GCM.</p>
+          <button class="btn btn-secondary mb-2" id="mfa-enroll-btn">Start TOTP MFA Enrollment</button>
+          <div id="mfa-enroll-box"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h3 class="card-title">Organization Users &amp; RBAC Matrix (SEC-006)</h3></div>
+        ${usersData.forbidden ? `<div class="alert alert-warning">User directory requires <b>org_admin</b> or <b>auditor</b> role.</div>` : `
+          <div class="table-wrap mb-2">
+            <table>
+              <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>MFA</th><th>Status</th></tr></thead>
+              <tbody>
+                ${(usersData.items || []).map((u) => `
+                  <tr>
+                    <td><b>${esc(u.display_name)}</b></td>
+                    <td class="mono">${esc(u.email)}</td>
+                    <td>${u.roles.map((r) => `<span class="badge badge-cyan mono">${esc(r)}</span>`).join(" ")}</td>
+                    <td><span class="badge ${u.mfa_enabled ? "badge-emerald" : "badge-informational"}">${u.mfa_enabled ? "ENABLED" : "OFF"}</span></td>
+                    <td><span class="badge ${u.is_active ? "badge-emerald" : "badge-critical"}">${u.is_active ? "ACTIVE" : "DISABLED"}</span></td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        `}
+        ${!rolesData.forbidden ? `
+          <h4>RBAC Role Permissions Catalog</h4>
+          <div class="grid grid-3 mt-1">
+            ${(rolesData.roles || []).map((r) => `
+              <div class="card" style="background:var(--bg-0);padding:12px;">
+                <div class="badge badge-cyan mono mb-1">${esc(r.name)} (${r.permissions.length})</div>
+                <div class="mono muted" style="font-size:11px;line-height:1.6;">${esc(r.permissions.join(", "))}</div>
+              </div>
+            `).join("")}
+          </div>
+        ` : ""}
+      </div>
+    `;
+
+    root.querySelector("#org-settings-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api.patch("/organization", {
+          name: root.querySelector("#org-name").value.trim(),
+          default_confidentiality_years: Number(root.querySelector("#org-conf-years").value),
+          scoring_thresholds: {
+            critical: Number(root.querySelector("#th-crit").value),
+            high: Number(root.querySelector("#th-high").value),
+            medium: Number(root.querySelector("#th-med").value),
+            low: Number(root.querySelector("#th-low").value),
+          },
+        });
+        ctx.toast("Organization settings updated.");
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+
+    root.querySelector("#mfa-enroll-btn").addEventListener("click", async () => {
+      const box = root.querySelector("#mfa-enroll-box");
+      try {
+        const res = await api.post("/auth/mfa/enroll", {});
+        box.innerHTML = `
+          <div class="alert alert-info mb-1">
+            <b>Secret (shown once):</b> <code class="mono">${esc(res.secret_manual_once)}</code><br>
+            <span class="mono" style="word-break:break-all;font-size:11px;">${esc(res.otpauth_uri)}</span>
+          </div>
+          <form id="mfa-confirm-form" class="form-row">
+            <input id="mfa-confirm-code" placeholder="Enter 6-digit TOTP code" maxlength="6" required />
+            <button type="submit" class="btn btn-success btn-sm">Confirm &amp; Activate MFA</button>
+          </form>
+        `;
+        box.querySelector("#mfa-confirm-form").addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          try {
+            await api.post("/auth/mfa/confirm", { code: box.querySelector("#mfa-confirm-code").value.trim() });
+            ctx.toast("TOTP MFA enabled on your account!");
+            renderSettings(root, ctx);
+          } catch (err) {
+            ctx.toast(err.message, true);
+          }
+        });
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+  }
+
+  return {
+    overview: { title: "Overview & Quantum Readiness", subtitle: "Evidence-backed cryptographic posture across authorized infrastructure", render: renderOverview },
+    scanner: { title: "Live TLS & Hybrid PQC Scanner", subtitle: "Scoped P1 (Classical) + P2 (Hybrid X25519MLKEM768) wire probing & SSRF enforcement", render: renderScanner },
+    scopes: { title: "Scope Authorizations", subtitle: "Mandatory pre-scan written attestation, CIDR bounds & dual-approval governance", render: renderScopes },
+    assets: { title: "Cryptographic Bill of Materials (CBOM)", subtitle: "Observed TLS inventory, X.509 certificate chains & public PEM analyzer", render: renderAssets },
+    findings: { title: "Findings & Quantum Risk Engine", subtitle: "Transparent 8-factor risk scoring, layer separation & suppression governance", render: renderFindings },
+    migration: { title: "PQC Migration & Roadmap", subtitle: "Versioned NIST FIPS 203/204/205 catalog, Kanban tracker & 3-wave planner", render: renderMigration },
+    "pqc-lab": { title: "FIPS 203/204 & Hybrid Communication Lab", subtitle: "Interactive ML-KEM-768, ML-DSA-65, HKDF + AES-256-GCM, E1 TLS & E2 Hybrid Labs", render: renderPqcLab },
+    benchmarks: { title: "Performance Benchmarking", subtitle: "Reproducible statistical latency & wire-size overhead benchmarks", render: renderBenchmarks },
+    reports: { title: "Reports & Tamper-Evident Audit Chain", subtitle: "Audit-ready PDF/CSV exports with SHA-256 digests & hash-chained audit logs", render: renderReports },
+    settings: { title: "RBAC, MFA & Organization Settings", subtitle: "Role-based permissions, TOTP MFA enrollment & scoring thresholds", render: renderSettings },
+  };
+})();

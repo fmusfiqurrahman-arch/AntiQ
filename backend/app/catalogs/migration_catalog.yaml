@@ -1,0 +1,181 @@
+# Versioned PQC Migration Rule Catalog (FR-070, FR-071, NFR-009)
+version: "1.0.0"
+updated_at: "2026-12-09"
+
+rules:
+  KEX-CLASSICAL-ONLY-TLS13:
+    catalog_entry_id: "MIG-KEX-HYBRID-TLS13"
+    title: "Enable Hybrid Post-Quantum TLS 1.3 Key Exchange (X25519MLKEM768)"
+    candidate_replacement: "X25519MLKEM768 (TLS 1.3 Hybrid KEM)"
+    standard_status: "draft"
+    priority: 1
+    default_wave: 1
+    recommendation: >
+      Enable hybrid key exchange group X25519MLKEM768 (codepoint 0x11EC) alongside classical X25519 fallback
+      to mitigate Harvest Now, Decrypt Later (HNDL) exposure. Upgrade TLS terminator to OpenSSL 3.5+, BoringSSL,
+      or verify CDN/load-balancer hybrid PQC toggle. Validate middlebox compatibility with ~1.2 KB ClientHello sizes.
+    context_overrides:
+      cdn: "Verify CDN edge provider hybrid PQC setting (e.g., Cloudflare/Fastly/CloudFront X25519MLKEM768) and confirm origin-to-edge link protection."
+      embedded: "Incompatible/unpatchable embedded stack detected; place behind a PQC-capable reverse proxy/gateway and apply network segmentation compensating controls."
+      openssl_legacy: "Observed/inferred OpenSSL < 3.5; schedule upgrade to OpenSSL 3.5+ native ML-KEM provider or terminate TLS at an updated ingress proxy."
+    prerequisites:
+      - "TLS 1.3 enabled on endpoint"
+      - "OpenSSL 3.5+, BoringSSL, Go 1.24+, or equivalent FIPS 203 hybrid provider"
+      - "Firewall/middlebox ClientHello fragmentation check (>= 1500 B)"
+    references:
+      - "NIST FIPS 203 (ML-KEM, Aug 2024)"
+      - "NIST IR 8547 (Transition to Post-Quantum Cryptography Standards)"
+      - "IETF draft-ietf-tls-ecdhe-mlkem"
+
+  KEX-CLASSICAL-ONLY-TLS12:
+    catalog_entry_id: "MIG-TLS12-TO-TLS13-HYBRID"
+    title: "Upgrade TLS 1.2 Endpoint to TLS 1.3 with Hybrid X25519MLKEM768"
+    candidate_replacement: "TLS 1.3 + X25519MLKEM768"
+    standard_status: "final"
+    priority: 1
+    default_wave: 1
+    recommendation: >
+      Endpoint negotiated TLS 1.2 with classical key exchange. Hybrid PQC key exchange is standardized for TLS 1.3 only.
+      Enable TLS 1.3 first, confirm client compatibility, then enable X25519MLKEM768 key exchange.
+    prerequisites:
+      - "Upgrade TLS library to support TLS 1.3 (RFC 8446) and ML-KEM hybrid groups"
+      - "Audit legacy clients requiring TLS 1.2"
+    references:
+      - "RFC 8446 (TLS 1.3)"
+      - "NIST FIPS 203 (ML-KEM)"
+      - "NIST IR 8547"
+
+  KEX-HYBRID-CLIENTHELLO-INTOLERANCE:
+    catalog_entry_id: "MIG-COMPAT-LARGE-CLIENTHELLO"
+    title: "Resolve Hybrid ClientHello Intolerance / Middlebox Fragmentation"
+    candidate_replacement: "Updated TLS terminator / Stateful Inspection DPI Policy"
+    standard_status: "draft"
+    priority: 2
+    default_wave: 1
+    recommendation: >
+      Server or inline middlebox rejected the P2 hybrid ClientHello (~1.2 KB key share) while accepting classical P1.
+      This is an observed compatibility barrier (not a cryptographic vulnerability). Inspect firewalls, WAFs, and
+      load balancers for TCP-fragmented ClientHello handling and TLS extension length caps before PQC rollout.
+    prerequisites:
+      - "Packet capture between scanner and edge firewall"
+      - "Vendor firmware check for RFC 8446 large ClientHello tolerance"
+    references:
+      - "IETF draft-ietf-tls-ecdhe-mlkem (Middlebox Considerations)"
+
+  KEX-LEGACY-KYBER-DRAFT:
+    catalog_entry_id: "MIG-KYBER-TO-MLKEM"
+    title: "Transition Pre-Standard X25519Kyber768Draft00 to Finalized X25519MLKEM768"
+    candidate_replacement: "X25519MLKEM768 (FIPS 203, 0x11EC)"
+    standard_status: "final"
+    priority: 3
+    default_wave: 2
+    recommendation: >
+      Endpoint supports early draft hybrid group X25519Kyber768Draft00 (0x6399). Plan library update to finalized
+      FIPS 203 X25519MLKEM768 (0x11EC) to maintain long-term browser and client interoperability.
+    prerequisites:
+      - "Library update supporting IANA codepoint 0x11EC"
+    references:
+      - "NIST FIPS 203"
+
+  AUTH-CERT-CLASSICAL-RSA:
+    catalog_entry_id: "MIG-AUTH-RSA-TO-MLDSA"
+    title: "Prepare PKI & Certificate Lifecycle for ML-DSA-65 / Hybrid Authentication"
+    candidate_replacement: "ML-DSA-65 (FIPS 204) / Hybrid Certificate Chain"
+    standard_status: "final"
+    priority: 3
+    default_wave: 2
+    recommendation: >
+      Certificate uses Shor-vulnerable RSA public key. For short-lived web TLS certificates, prioritize key exchange
+      (HNDL) first; meanwhile establish automated crypto-agile ACME/PKI issuance, track public CA readiness for
+      ML-DSA-65 (FIPS 204), and plan early migration for any long-lived roots, code-signing, or firmware signing keys.
+    prerequisites:
+      - "Automated certificate lifecycle management (ACME / CLM)"
+      - "CA and trust-store support for FIPS 204 (ML-DSA) or FIPS 205 (SLH-DSA)"
+    references:
+      - "NIST FIPS 204 (ML-DSA, Aug 2024)"
+      - "NIST FIPS 205 (SLH-DSA, Aug 2024)"
+      - "NIST IR 8547 (2030/2035 milestones)"
+
+  AUTH-CERT-CLASSICAL-ECC:
+    catalog_entry_id: "MIG-AUTH-ECC-TO-MLDSA"
+    title: "Plan Crypto-Agile Transition from ECDSA/EdDSA Certificates to ML-DSA-65"
+    candidate_replacement: "ML-DSA-65 (FIPS 204)"
+    standard_status: "final"
+    priority: 3
+    default_wave: 2
+    recommendation: >
+      Certificate relies on classical elliptic-curve authentication (ECDSA/EdDSA). Maintain short certificate
+      lifetimes (<= 90 days) and prepare trust stores and PKI pipelines for ML-DSA-65 / SLH-DSA once CA ecosystem
+      interoperability matures.
+    prerequisites:
+      - "Inventory trust anchors and pinned certificate consumers"
+      - "Validate TLS handshake size budget for larger ML-DSA certificate chains (~5-10 KB)"
+    references:
+      - "NIST FIPS 204 (ML-DSA)"
+      - "NIST IR 8547"
+
+  AUTH-CERT-LONG-LIVED-TRUST:
+    catalog_entry_id: "MIG-AUTH-LONGLIVED-SLHDSA"
+    title: "Prioritize PQC Migration for Long-Lived Signing / Root / Firmware Trust Anchor"
+    candidate_replacement: "SLH-DSA (FIPS 205) or ML-DSA-87 (FIPS 204)"
+    standard_status: "final"
+    priority: 1
+    default_wave: 1
+    recommendation: >
+      Asset is tagged with long-lived authentication requirements (root CA, firmware/code signing, or >2030 validity).
+      Unlike ephemeral web TLS certificates, long-lived trust anchors must be migrated early using conservative
+      FIPS 205 (SLH-DSA) or FIPS 204 (ML-DSA-87) signing pipelines.
+    prerequisites:
+      - "HSM / signing server firmware supporting FIPS 204/205"
+      - "Dual-signing or root transition plan for deployed devices"
+    references:
+      - "NIST FIPS 205 (SLH-DSA)"
+      - "CNSA 2.0 Software & Firmware Signing Guidance"
+
+  CLASSICAL-WEAK-TLS-VERSION:
+    catalog_entry_id: "MIG-DISABLE-LEGACY-TLS"
+    title: "Immediately Disable Deprecated TLS 1.0 / TLS 1.1 Protocols"
+    candidate_replacement: "TLS 1.3 (minimum TLS 1.2 with AEAD)"
+    standard_status: "final"
+    priority: 1
+    default_wave: 1
+    recommendation: >
+      Classical cryptographic weakness observed: endpoint supports deprecated TLS <= 1.1 (RFC 8996).
+      Disable TLS 1.0/1.1 immediately; enforce TLS 1.3 with AEAD cipher suites (AES-256-GCM / ChaCha20-Poly1305)
+      before layering hybrid PQC key exchange.
+    prerequisites:
+      - "Update server TLS configuration (nginx/Apache/IIS/load balancer)"
+    references:
+      - "RFC 8996 (Deprecating TLS 1.0 and TLS 1.1)"
+
+  CLASSICAL-WEAK-KEY-OR-SIG:
+    catalog_entry_id: "MIG-REMEDIATE-WEAK-CLASSICAL"
+    title: "Remediate Weak Classical Parameters (RSA < 2048, SHA-1, Weak Cipher)"
+    candidate_replacement: "RSA-3072 / ECDSA P-256+ with SHA-256/384 and AES-256-GCM"
+    standard_status: "final"
+    priority: 1
+    default_wave: 1
+    recommendation: >
+      Immediate classical cryptographic weakness detected (RSA < 2048 bits, SHA-1 signature, or legacy CBC/RC4/3DES cipher).
+      Re-issue certificate immediately with >= 2048-bit RSA or ECDSA P-256/384 + SHA-256/384, enforce AES-256-GCM
+      (Grover-resilient symmetric size), and then plan PQC migration.
+    prerequisites:
+      - "Immediate certificate re-issuance and cipher suite hardening"
+    references:
+      - "NIST SP 800-52 Rev. 2"
+      - "NIST SP 800-131A Rev. 2"
+
+  CLASSICAL-CERT-EXPIRING:
+    catalog_entry_id: "MIG-RENEW-EXPIRING-CERT"
+    title: "Renew Expiring / Expired X.509 Certificate with Crypto-Agile Automation"
+    candidate_replacement: "Automated ACME Renewal (<= 90 day lifetime)"
+    standard_status: "final"
+    priority: 2
+    default_wave: 1
+    recommendation: >
+      Certificate is expired or expiring within 30 days. Renew immediately and adopt automated short-lived certificate
+      management to simplify future PQC certificate cutover.
+    prerequisites:
+      - "Verify CA/ACME automation pipeline"
+    references:
+      - "NIST SP 800-52 Rev. 2"

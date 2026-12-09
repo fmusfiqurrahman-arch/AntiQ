@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AntiQ — Post-Quantum Cryptography Security Platform</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <!-- Login / MFA Overlay -->
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-hex">Q</div>
+        <div>
+          <h1>AntiQ</h1>
+          <p class="muted">Post-Quantum Cryptography Discovery, Risk &amp; Migration Platform</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="form-stack">
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input id="login-email" type="email" value="admin@antiq.local" required autocomplete="username" />
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" value="AntiQ-Admin-2026!" required autocomplete="current-password" />
+        </div>
+        <div id="mfa-box" class="field hidden">
+          <label for="login-mfa">6-Digit TOTP MFA Code</label>
+          <input id="login-mfa" type="text" maxlength="6" placeholder="123456" />
+        </div>
+        <div id="auth-error" class="alert alert-danger hidden"></div>
+        <button type="submit" class="btn btn-primary btn-block" id="login-submit">Sign In Securely</button>
+      </form>
+
+      <div class="demo-roles">
+        <div class="demo-roles-title">Quick Showcase Accounts (Argon2id + ES256 JWT + RBAC)</div>
+        <div class="demo-role-grid">
+          <button type="button" class="role-chip" data-email="admin@antiq.local" data-pass="AntiQ-Admin-2026!">Org Admin</button>
+          <button type="button" class="role-chip" data-email="engineer@antiq.local" data-pass="AntiQ-Engineer-2026!">Security Engineer</button>
+          <button type="button" class="role-chip" data-email="auditor@antiq.local" data-pass="AntiQ-Auditor-2026!">Auditor</button>
+          <button type="button" class="role-chip" data-email="viewer@antiq.local" data-pass="AntiQ-Viewer-2026!">Executive Viewer</button>
+        </div>
+      </div>
+
+      <div class="auth-footer">
+        <span>In-memory JWT (no localStorage) • Strict CSP • Argon2id • FIPS 203/204</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main SOC Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-hex small">Q</div>
+        <div>
+          <div class="brand-name">AntiQ <span class="badge badge-cyan">v0.9</span></div>
+          <div class="brand-sub" id="org-name-sidebar">Meridian Financial</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="sidebar-nav">
+        <div class="nav-section">SOC COMMAND</div>
+        <button class="nav-item active" data-view="overview">Overview &amp; Readiness</button>
+        <button class="nav-item" data-view="scanner">Live TLS &amp; PQC Scanner</button>
+        <button class="nav-item" data-view="scopes">Scope Authorizations</button>
+
+        <div class="nav-section">CRYPTO INVENTORY &amp; RISK</div>
+        <button class="nav-item" data-view="assets">Asset CBOM &amp; Certs</button>
+        <button class="nav-item" data-view="findings">Findings &amp; Risk Engine</button>
+        <button class="nav-item" data-view="migration">PQC Migration &amp; Roadmap</button>
+
+        <div class="nav-section">PQC &amp; HYBRID LABS</div>
+        <button class="nav-item" data-view="pqc-lab">FIPS 203/204 &amp; Hybrid Lab</button>
+        <button class="nav-item" data-view="benchmarks">Performance Benchmarks</button>
+
+        <div class="nav-section">GOVERNANCE</div>
+        <button class="nav-item" data-view="reports">Reports &amp; Audit Chain</button>
+        <button class="nav-item" data-view="settings">RBAC, MFA &amp; Settings</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-pill">
+          <div class="user-name" id="current-user-name">User</div>
+          <div class="user-role" id="current-user-role">role</div>
+        </div>
+        <div class="sidebar-actions">
+          <a href="/api/v1/docs" target="_blank" rel="noopener" class="btn btn-ghost btn-xs">OpenAPI</a>
+          <button id="logout-btn" class="btn btn-ghost btn-xs">Sign Out</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <h2 id="view-title">Overview &amp; Quantum Readiness</h2>
+          <p id="view-subtitle" class="muted">Evidence-backed cryptographic posture across authorized infrastructure</p>
+        </div>
+        <div class="topbar-right">
+          <span class="status-dot"></span>
+          <span class="muted mono" id="live-clock">UTC</span>
+          <button id="refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
+        </div>
+      </header>
+
+      <div id="view-container" class="view-container"></div>
+    </main>
+  </div>
+
+  <!-- Detail Modal -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-title">Details</h3>
+        <button id="modal-close" class="btn btn-ghost btn-sm">&times;</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/charts.js"></script>
+  <script src="/static/js/views.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

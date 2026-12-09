@@ -1,0 +1,28 @@
+# One-Click Cloud Deployment Blueprint for Render.com (Free/Starter Web Service + PostgreSQL)
+services:
+  - type: web
+    name: antiq-pqc-platform
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/v1/health/live
+    envVars:
+      - key: ANTIQ_ENV
+        value: production
+      - key: ANTIQ_COOKIE_SECURE
+        value: "true"
+      - key: ANTIQ_SEED_DEMO_DATA
+        value: "true"
+      - key: ANTIQ_KEK_B64
+        generateValue: false
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: antiq-postgres
+          property: connectionString
+
+databases:
+  - name: antiq-postgres
+    plan: free
+    databaseName: antiq
+    user: antiq_owner
