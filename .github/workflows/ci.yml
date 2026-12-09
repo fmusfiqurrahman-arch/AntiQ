@@ -2,12 +2,12 @@ name: AntiQ CI & Security Release Gate
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
-    branches: [main]
+    branches: [main, master]
 
 jobs:
-  test-and-security:
+  backend-security-and-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,11 +23,58 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pip-audit
 
-      - name: Run AntiQ Security, Risk, PQC & Audit Test Suite
+      - name: Run AntiQ Security, Risk, PQC, Async Queue & Audit Test Suite
         run: pytest -v
 
-      - name: Dependency Vulnerability Scan (SEC-021)
-        run: pip-audit -r requirements.txt || true
+      - name: Dependency Vulnerability Audit Gate (SEC-021 — Blocking)
+        run: pip-audit -r requirements.txt --strict
 
-      - name: Verify Docker Build (NFR-018)
+      - name: Verify Production Safe Defaults (No Demo Seed in Prod)
+        run: |
+          ANTIQ_ENV=production python -c "
+          import sys; sys.path.insert(0, 'backend')
+          from app.core.config import Settings
+          s = Settings(antiq_env='production')
+          assert not s.demo_mode_enabled, 'Demo mode must default to False in production'
+          assert not s.seed_demo_enabled, 'Demo seeding must default to False in production'
+          print('Production defaults verified.')
+          "
+
+  frontend-and-a11y-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 20 for JS Syntax & Static Checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: JavaScript Syntax Validation
+        run: |
+          for f in frontend/js/*.js; do
+            echo "Checking $f"
+            node --check "$f"
+          done
+
+      - name: Frontend CSP, Accessibility & Secret Hygiene Gate
+        run: |
+          python3 -c "
+          from pathlib import Path
+          html = Path('frontend/index.html').read_text(encoding='utf-8')
+          assert 'lang=\"en\"' in html, 'Missing html lang attribute'
+          assert 'AntiQ-Admin-2026!' not in html.split('demo-roles-box')[0], 'Hardcoded password in login form input'
+          assert 'onclick=' not in html.lower(), 'Inline onclick violates strict CSP'
+          for js in Path('frontend/js').glob('*.js'):
+              src = js.read_text(encoding='utf-8')
+              assert 'localStorage' not in src, f'{js} must never use localStorage for tokens'
+          print('Frontend CSP, a11y, and token-hygiene checks passed.')
+          "
+
+  docker-build-gate:
+    runs-on: ubuntu-latest
+    needs: [backend-security-and-tests, frontend-and-a11y-gates]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Production Docker Image Build (NFR-018)
         run: docker build -t antiq:ci .

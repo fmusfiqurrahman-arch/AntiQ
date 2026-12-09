@@ -525,13 +525,14 @@ def seed_initial_data(db: Session) -> None:
             criticality=sc["criticality"],
             exposure=sc["exposure"],
             confidentiality_years=sc["confidentiality_years"],
-            tags=sc["tags"],
+            tags=list(dict.fromkeys([*sc["tags"], "demo-seed"])),
             software_banner=sc["software_banner"],
             first_seen_at=now - timedelta(days=14),
             last_seen_at=now - timedelta(hours=3),
         )
         db.add(asset)
         db.flush()
+        sc["scan"].setdefault("raw_summary", {})["is_demo"] = True
         persist_scan_observation(db, organization=org, scan_job=job, asset=asset, scan_data=sc["scan"])
 
     # Advance a few migration recommendations into realistic Kanban columns for the showcase
@@ -561,7 +562,8 @@ def seed_initial_data(db: Session) -> None:
         "openssl_version": "OpenSSL 3.5+ / FIPS 203-204 Python Provider",
         "iterations": 30,
         "warmup": 3,
-        "disclaimer": "Seeded baseline run; click 'Run Live Benchmark' to measure this exact machine live.",
+        "is_demo": True,
+        "disclaimer": "Seeded DEMO baseline run; click 'Run Live Benchmark' to measure this exact machine live.",
     }
     baseline_rows = [
         ("primitive", "X25519", "keygen", "ms", 0.045, 0.042, 0.061, 0.072, 0.009, {"public_key": 32, "shared_secret": 32}),

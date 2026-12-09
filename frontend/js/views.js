@@ -14,6 +14,13 @@ window.AntiQViews = (() => {
     return `<span class="badge badge-${e === "observed" ? "observed" : "inferred"}">${e.toUpperCase()}</span>`;
   }
 
+  function provenanceBadge(isDemo, evidenceType = "observed") {
+    if (isDemo) {
+      return `<span class="badge badge-demo" title="Seeded demonstration record — not a live wire scan">DEMO</span>`;
+    }
+    return evBadge(evidenceType);
+  }
+
   function kexBadge(cls, grp) {
     const c = (cls || "unknown").toLowerCase();
     const style = c === "hybrid" || c === "pqc" ? "badge-emerald" : c === "classical" ? "badge-high" : "badge-informational";
@@ -92,7 +99,31 @@ window.AntiQViews = (() => {
       return `<span class="sev-pill sev-${esc(s)}"><span class="sev-dot"></span>${esc(label)}</span>`;
     }
 
+    // Real historical scan series for sparklines (Gap 5 — zero fabricated arrays)
+    const histSeries = data.scan_history_series || [];
+    function realSparkHtml(values, color, id, fallbackLabel) {
+      if (values.length < 2) {
+        return `<span class="badge badge-informational mono" title="Requires >= 2 completed scans for trend line">${esc(fallbackLabel)}</span>`;
+      }
+      const maxV = Math.max(...values, 1);
+      const minV = Math.min(...values, 0);
+      const span = Math.max(1, maxV - minV);
+      // Map real numbers cleanly into SVG Y coordinates (26 bottom .. 5 top)
+      const ys = values.map((v) => Math.round(26 - ((v - minV) / span) * 20));
+      return charts.sparklineSvg(ys, color, id);
+    }
+    const prov = data.provenance_summary || { demo_assets: 0, live_observed_assets: c.total_assets, has_demo_data: false };
+
     root.innerHTML = `
+      ${prov.has_demo_data ? `
+        <div class="info-strip mb-2" style="margin-top:0;border-color:var(--amber-border);">
+          <div class="info-strip-left">
+            <span class="badge badge-demo">DEMO MODE</span>
+            <span>Inventory currently includes <b>${prov.demo_assets} seeded demo asset(s)</b> and <b>${prov.live_observed_assets} live wire-observed asset(s)</b>. Every record is tagged <code>DEMO</code>, <code>OBSERVED</code>, or <code>INFERRED</code>.</span>
+          </div>
+          <button class="btn-link" data-goto="scanner" style="white-space:nowrap;">Run Live Scan &rarr;</button>
+        </div>
+      ` : ""}
       <div class="grid grid-4 mb-2">
         <div class="kpi-card">
           <div class="kpi-top">
@@ -104,9 +135,9 @@ window.AntiQViews = (() => {
               <div class="kpi-value">${c.total_assets}</div>
               <span class="kpi-delta">${c.hybrid_ready_assets} PQC</span>
             </div>
-            ${charts.sparklineSvg([27, 25, 24, 25, 20, 21, 16, 17, 11, 7], P.cyan, "assets")}
+            ${realSparkHtml(histSeries.map((h) => h.cumulative_observed), P.cyan, "assets", `${histSeries.length} scan${histSeries.length === 1 ? "" : "s"}`)}
           </div>
-          <div class="kpi-sub">${c.hybrid_ready_assets} hybrid/PQC KEX observed · ${c.certificates} certs</div>
+          <div class="kpi-sub">${prov.live_observed_assets} live observed · ${prov.demo_assets} demo · ${c.certificates} certs</div>
         </div>
 
         <div class="kpi-card kpi-critical">
@@ -118,7 +149,7 @@ window.AntiQViews = (() => {
             <div class="kpi-value-group">
               <div class="kpi-value" style="color:var(--red)">${c.open_critical} <span style="font-size:20px;color:var(--amber);">/ ${c.open_high}</span></div>
             </div>
-            ${charts.sparklineSvg([26, 25, 22, 24, 18, 20, 14, 17, 10, 8], P.critical, "crit")}
+            ${realSparkHtml(histSeries.map((h) => Math.max(0, h.results - h.hybrid_observed)), P.critical, "crit", "Current")}
           </div>
           <div class="kpi-sub">${c.open_findings} total open cryptographic findings</div>
         </div>
@@ -132,7 +163,7 @@ window.AntiQViews = (() => {
             <div class="kpi-value-group">
               <div class="kpi-value">${c.active_scopes}</div>
             </div>
-            ${charts.sparklineSvg([27, 26, 25, 22, 23, 19, 16, 18, 12, 7], P.teal, "scopes")}
+            ${realSparkHtml(histSeries.map((h) => h.hybrid_observed), P.teal, "scopes", "Enforced")}
           </div>
           <div class="kpi-sub">Defense-in-depth scope enforcement active</div>
         </div>
@@ -442,24 +473,34 @@ window.AntiQViews = (() => {
       btn.textContent = "Probing TLS Handshake (P1 + P2)...";
       out.innerHTML = `<div class="alert alert-info">Resolving DNS, checking Scope &amp; SSRF denylist, sending P1/P2 ClientHellos...</div>`;
       try {
-        const res = await api.post("/tls-scans/quick", {
+        const queued = await api.post("/tls-scans/quick", {
           scope_authorization_id: root.querySelector("#scan-scope").value,
           host: root.querySelector("#scan-host").value.trim(),
           port: Number(root.querySelector("#scan-port").value),
           exposure: root.querySelector("#scan-exposure").value,
           confidentiality_years: 10,
         });
-        const r0 = (res.results || [])[0] || {};
+        out.innerHTML = `<div class="alert alert-info">Scan job <code>${esc(queued.id.slice(0, 8))}</code> queued (HTTP 202). Polling background worker...</div>`;
+        const jobState = await ctx.pollUntil(
+          () => api.get(`/scan-jobs/${queued.id}`),
+          (j) => j.status === "completed" || j.status === "failed" || j.status === "canceled",
+        );
+        if (jobState.status === "failed") {
+          throw new Error(jobState.error_summary || "Background scan job failed");
+        }
+        const resultsRes = await api.get(`/scan-jobs/${queued.id}/results`);
+        const r0 = (resultsRes.items || [])[0] || {};
         out.innerHTML = `
           <div class="alert ${r0.key_exchange_class === "hybrid" ? "alert-success" : "alert-warning"} mb-2">
+            <span class="badge badge-observed">OBSERVED</span> &nbsp;
             <b>Outcome:</b> ${esc(r0.outcome)} &nbsp;|&nbsp;
             <b>TLS:</b> ${esc(r0.tls_version || "N/A")} &nbsp;|&nbsp;
             <b>Key Exchange:</b> ${esc(r0.key_exchange_group || "N/A")} &nbsp;|&nbsp;
             <b>Hybrid Status:</b> ${esc(r0.hybrid_status || "N/A")}
           </div>
-          <pre class="code-box">${esc(JSON.stringify(res, null, 2))}</pre>
+          <pre class="code-box">${esc(JSON.stringify({ job: jobState, results: resultsRes.items }, null, 2))}</pre>
         `;
-        ctx.toast("Live TLS scan completed and ingested into CBOM + Risk Engine.");
+        ctx.toast("Live async TLS scan completed and ingested into CBOM + Risk Engine.");
       } catch (err) {
         out.innerHTML = `<div class="alert alert-danger"><b>Blocked / Failed (HTTP ${err.status || "?"}):</b> ${esc(err.message)}</div>`;
         ctx.toast(err.message, true);
@@ -645,8 +686,11 @@ window.AntiQViews = (() => {
       root.querySelector("#assets-tbody").innerHTML = rows.map((a) => `
         <tr>
           <td>
-            <b>${esc(a.hostname || a.ip_address)}:${a.port}</b>
-            <div class="mono muted">${esc(a.ip_address)} • ${(a.tags || []).map((t) => `#${esc(t)}`).join(" ")}</div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <b>${esc(a.hostname || a.ip_address)}:${a.port}</b>
+              ${provenanceBadge(a.is_demo, a.provenance)}
+            </div>
+            <div class="mono muted">${esc(a.ip_address)} · ${(a.tags || []).map((t) => `#${esc(t)}`).join(" ")}</div>
           </td>
           <td><span class="badge badge-informational">${esc(a.exposure)}</span> <span class="mono muted">${a.confidentiality_years ?? "def"}y</span></td>
           <td class="mono">${esc(a.tls_version || "N/A")}</td>
@@ -760,7 +804,7 @@ window.AntiQViews = (() => {
           <td class="mono" style="white-space:nowrap;">${esc(f.layer)}</td>
           <td class="mono" style="word-break:break-word;">${esc(f.asset_hostname || f.asset_ip)}:${f.asset_port}</td>
           <td><div style="color:var(--text-0);font-weight:500;">${esc(f.title)}</div><div class="muted mono">${esc(f.rule_id)} · ${esc(f.verdict_status)}</div></td>
-          <td style="white-space:nowrap;">${evBadge(f.evidence_type)} <span class="muted">(${esc(f.confidence)})</span></td>
+          <td style="white-space:nowrap;">${provenanceBadge(f.is_demo, f.evidence_type)} ${f.is_demo ? evBadge(f.evidence_type) : ""} <span class="muted">(${esc(f.confidence)})</span></td>
           <td style="white-space:nowrap;"><span class="badge badge-informational">${esc(f.status)}</span></td>
           <td style="white-space:nowrap;"><button class="btn btn-primary btn-xs inspect-finding-btn" data-id="${esc(f.id)}">Breakdown</button></td>
         </tr>
@@ -1265,12 +1309,20 @@ window.AntiQViews = (() => {
       btn.disabled = true;
       btn.textContent = "Measuring Host Cryptography...";
       try {
-        await api.post("/benchmarks", {
+        const queued = await api.post("/benchmarks", {
           suite: root.querySelector("#bench-suite").value,
           iterations: Number(root.querySelector("#bench-iters").value),
           warmup: 3,
         });
-        ctx.toast("Live benchmark completed and persisted.");
+        btn.textContent = "Worker Running Benchmark...";
+        const finalRun = await ctx.pollUntil(
+          () => api.get(`/benchmarks/${queued.run_id}`),
+          (b) => b.status === "completed" || b.status === "failed",
+        );
+        if (finalRun.status === "failed") {
+          throw new Error(finalRun.error_summary || "Benchmark job failed");
+        }
+        ctx.toast("Live async benchmark completed and persisted.");
         renderBenchmarks(root, ctx);
       } catch (err) {
         ctx.toast(err.message, true);
@@ -1379,11 +1431,17 @@ window.AntiQViews = (() => {
     root.querySelector("#report-gen-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
-        const res = await api.post("/reports", {
+        const queued = await api.post("/reports", {
           type: root.querySelector("#rep-type").value,
           format: root.querySelector("#rep-fmt").value,
         });
-        ctx.toast(`Report generated (SHA-256: ${res.sha256.slice(0, 14)}...)`);
+        ctx.toast(`Report queued (${queued.id.slice(0, 8)}) — generating in background...`);
+        const ready = await ctx.pollUntil(
+          () => api.get(`/reports/${queued.id}`),
+          (r) => r.status === "ready" || r.status === "failed",
+        );
+        if (ready.status === "failed") throw new Error("Report generation failed.");
+        ctx.toast(`Report ready (SHA-256: ${(ready.sha256 || "").slice(0, 14)}...)`);
         renderReports(root, ctx);
       } catch (err) {
         ctx.toast(err.message, true);
@@ -1459,27 +1517,77 @@ window.AntiQViews = (() => {
         </div>
 
         <div class="card">
-          <div class="card-header"><h3 class="card-title">TOTP Multi-Factor Authentication (SEC-004 / RFC 6238)</h3></div>
-          <p class="muted mb-2">Enroll an authenticator app (Google Authenticator / Authy). Secret is stored envelope-encrypted with AES-256-GCM.</p>
-          <button class="btn btn-secondary mb-2" id="mfa-enroll-btn">Start TOTP MFA Enrollment</button>
-          <div id="mfa-enroll-box"></div>
+          <div class="card-header"><h3 class="card-title">Account Security: Password &amp; TOTP MFA (SEC-002 / SEC-004)</h3></div>
+          <form id="change-password-form" class="form-stack mb-2">
+            <div class="form-row">
+              <div class="field">
+                <label for="pw-current">Current Password</label>
+                <input id="pw-current" type="password" required autocomplete="current-password" />
+              </div>
+              <div class="field">
+                <label for="pw-new">New Password (min 12 chars)</label>
+                <input id="pw-new" type="password" minlength="12" required autocomplete="new-password" />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-secondary btn-sm">Update My Password</button>
+          </form>
+          <div style="border-top:1px solid var(--border-subtle);padding-top:12px;">
+            <p class="muted mb-1">Enroll an authenticator app (Google Authenticator / Authy). Secret is stored envelope-encrypted with AES-256-GCM.</p>
+            <button class="btn btn-secondary btn-sm mb-2" id="mfa-enroll-btn">Start TOTP MFA Enrollment</button>
+            <div id="mfa-enroll-box"></div>
+          </div>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-header"><h3 class="card-title">Organization Users &amp; RBAC Matrix (SEC-006)</h3></div>
+        <div class="card-header"><h3 class="card-title">Organization Users &amp; RBAC Administration (SEC-006)</h3></div>
         ${usersData.forbidden ? `<div class="alert alert-warning">User directory requires <b>org_admin</b> or <b>auditor</b> role.</div>` : `
+          <form id="create-user-form" class="form-row mb-2">
+            <div class="field">
+              <label for="nu-name">Display Name</label>
+              <input id="nu-name" placeholder="Jane Doe" required />
+            </div>
+            <div class="field">
+              <label for="nu-email">Email</label>
+              <input id="nu-email" type="email" placeholder="jane@org.local" required />
+            </div>
+            <div class="field" style="max-width:180px;">
+              <label for="nu-role">Role</label>
+              <select id="nu-role">
+                <option value="security_engineer">security_engineer</option>
+                <option value="analyst">analyst</option>
+                <option value="auditor">auditor</option>
+                <option value="viewer">viewer</option>
+                <option value="org_admin">org_admin</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="nu-pass">Initial Password (min 12 chars)</label>
+              <input id="nu-pass" type="password" minlength="12" placeholder="StrongPass-2026!" required />
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Create User</button>
+          </form>
+
           <div class="table-wrap mb-2">
             <table>
-              <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>MFA</th><th>Status</th></tr></thead>
+              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>MFA</th><th>Status</th><th>Admin Actions</th></tr></thead>
               <tbody>
                 ${(usersData.items || []).map((u) => `
                   <tr>
                     <td><b>${esc(u.display_name)}</b></td>
                     <td class="mono">${esc(u.email)}</td>
-                    <td>${u.roles.map((r) => `<span class="badge badge-cyan mono">${esc(r)}</span>`).join(" ")}</td>
+                    <td>
+                      <select class="user-role-sel" data-id="${esc(u.id)}" style="height:30px;padding:3px 8px;font-size:12px;">
+                        ${["org_admin", "security_engineer", "analyst", "auditor", "viewer"].map((rl) => `<option value="${rl}" ${(u.roles || []).includes(rl) ? "selected" : ""}>${rl}</option>`).join("")}
+                      </select>
+                    </td>
                     <td><span class="badge ${u.mfa_enabled ? "badge-emerald" : "badge-informational"}">${u.mfa_enabled ? "ENABLED" : "OFF"}</span></td>
                     <td><span class="badge ${u.is_active ? "badge-emerald" : "badge-critical"}">${u.is_active ? "ACTIVE" : "DISABLED"}</span></td>
+                    <td>
+                      <button type="button" class="btn ${u.is_active ? "btn-danger" : "btn-success"} btn-xs user-toggle-btn" data-id="${esc(u.id)}" data-active="${u.is_active ? "false" : "true"}">
+                        ${u.is_active ? "Deactivate" : "Reactivate"}
+                      </button>
+                    </td>
                   </tr>
                 `).join("")}
               </tbody>
@@ -1517,6 +1625,65 @@ window.AntiQViews = (() => {
       } catch (err) {
         ctx.toast(err.message, true);
       }
+    });
+
+    root.querySelector("#change-password-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api.post("/auth/password", {
+          current_password: root.querySelector("#pw-current").value,
+          new_password: root.querySelector("#pw-new").value,
+        });
+        root.querySelector("#pw-current").value = "";
+        root.querySelector("#pw-new").value = "";
+        ctx.toast("Password changed and audit-logged.");
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+
+    const createUserForm = root.querySelector("#create-user-form");
+    if (createUserForm) {
+      createUserForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          await api.post("/users", {
+            display_name: root.querySelector("#nu-name").value.trim(),
+            email: root.querySelector("#nu-email").value.trim(),
+            roles: [root.querySelector("#nu-role").value],
+            temporary_password: root.querySelector("#nu-pass").value,
+          });
+          ctx.toast("User account created and audit-logged.");
+          renderSettings(root, ctx);
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
+    }
+
+    root.querySelectorAll(".user-role-sel").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        try {
+          await api.patch(`/users/${sel.dataset.id}`, { roles: [sel.value] });
+          ctx.toast(`Role updated to '${sel.value}'.`);
+        } catch (err) {
+          ctx.toast(err.message, true);
+          renderSettings(root, ctx);
+        }
+      });
+    });
+
+    root.querySelectorAll(".user-toggle-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          const nextActive = btn.dataset.active === "true";
+          await api.patch(`/users/${btn.dataset.id}`, { is_active: nextActive });
+          ctx.toast(nextActive ? "User reactivated." : "User deactivated.");
+          renderSettings(root, ctx);
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
     });
 
     root.querySelector("#mfa-enroll-btn").addEventListener("click", async () => {

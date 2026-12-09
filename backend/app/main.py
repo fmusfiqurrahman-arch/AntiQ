@@ -15,6 +15,7 @@ from app import __version__
 from app.api import admin, assets, auth, benchmarks, dashboard, findings, migration, pqc, reports, scans, scopes
 from app.core.config import PROJECT_ROOT, get_settings
 from app.core.database import SessionLocal, init_db
+from app.core.logging_utils import logger
 from app.services.seed import seed_initial_data
 
 
@@ -22,12 +23,15 @@ from app.services.seed import seed_initial_data
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     init_db()
-    if settings.antiq_seed_demo_data:
+    if settings.seed_demo_enabled:
         db = SessionLocal()
         try:
             seed_initial_data(db)
+            logger.info("Demo showcase data enabled and verified (ANTIQ_DEMO_MODE=true)")
         finally:
             db.close()
+    else:
+        logger.info("Production mode active: demo seeding disabled (ANTIQ_DEMO_MODE=false)")
     yield
 
 
@@ -121,8 +125,21 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 
 @app.exception_handler(Exception)
-async def generic_exception_handler(request: Request, _exc: Exception):
+async def generic_exception_handler(request: Request, exc: Exception):
     req_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    logger.exception(
+        "Unhandled server exception on %s %s: %s",
+        request.method,
+        request.url.path,
+        exc,
+        extra={
+            "request_id": req_id,
+            "method": request.method,
+            "path": request.url.path,
+            "status_code": 500,
+            "exception_type": type(exc).__name__,
+        },
+    )
     return JSONResponse(
         status_code=500,
         content={

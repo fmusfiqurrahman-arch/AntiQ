@@ -138,11 +138,39 @@ def dashboard_overview(user: CurrentUser = Depends(get_current_user), db: Sessio
         if r.status in mig_progress:
             mig_progress[r.status] += 1
 
+    demo_assets = sum(
+        1 for a in assets if ("demo-seed" in (a.tags or []) or str(a.hostname or "").endswith(".example"))
+    )
+    live_assets = len(assets) - demo_assets
+
+    # Build real historical scan-job series (no fabricated sparklines — Gap 5)
+    chron_scans = list(reversed(scans))
+    scan_history_series = []
+    cum_assets = 0
+    for sc in chron_scans:
+        res_rows = db.execute(select(ScanResult).where(ScanResult.scan_job_id == sc.id)).scalars().all()
+        cum_assets += len({r.asset_id for r in res_rows})
+        scan_history_series.append({
+            "job_id": sc.id,
+            "timestamp": (sc.finished_at or sc.created_at).isoformat() if (sc.finished_at or sc.created_at) else None,
+            "targets": len(sc.targets or []),
+            "results": len(res_rows),
+            "hybrid_observed": sum(1 for r in res_rows if r.key_exchange_class in ("hybrid", "pqc")),
+            "cumulative_observed": cum_assets,
+        })
+
     return {
         "organization": {"id": org.id, "name": org.name, "industry": org.industry},
         "readiness": readiness,
+        "provenance_summary": {
+            "demo_assets": demo_assets,
+            "live_observed_assets": live_assets,
+            "has_demo_data": demo_assets > 0,
+        },
         "counts": {
             "total_assets": len(assets),
+            "demo_assets": demo_assets,
+            "live_assets": live_assets,
             "open_findings": sum(1 for f in findings if f.status == "open"),
             "open_critical": open_critical,
             "open_high": open_high,
@@ -150,6 +178,7 @@ def dashboard_overview(user: CurrentUser = Depends(get_current_user), db: Sessio
             "certificates": len(certs),
             "hybrid_ready_assets": kex_classes["hybrid"] + kex_classes["pqc"],
         },
+        "scan_history_series": scan_history_series,
         "risk_distribution": risk_dist,
         "layer_distribution": layer_dist,
         "kex_classes": kex_classes,

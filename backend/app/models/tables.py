@@ -473,3 +473,27 @@ class AuditLog(Base):
     __table_args__ = (
         CheckConstraint("outcome IN ('success','denied','error')", name="ck_audit_outcome"),
     )
+
+
+class RateLimitEvent(Base):
+    """Shared DB-backed rate-limit event log across workers/replicas (Gap 4, SEC-009)."""
+    __tablename__ = "rate_limit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    bucket_key: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow, index=True)
+
+
+class BenchmarkJob(Base):
+    """Async job status tracker for non-blocking benchmark runs (Gap 3, API-100/101)."""
+    __tablename__ = "benchmark_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    organization_id: Mapped[str] = mapped_column(String(36), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False, index=True)
+    run_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    suite: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
+    error_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+

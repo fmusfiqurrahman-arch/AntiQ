@@ -105,6 +105,13 @@ def _issue_session_tokens(db: Session, user: User, response: Response, request: 
     }
 
 
+@router.get("/mode")
+def auth_mode():
+    """Public non-sensitive flag indicating whether explicit Demo Mode is enabled (Gap 1)."""
+    settings = get_settings()
+    return {"demo_mode": settings.demo_mode_enabled}
+
+
 @router.post("/login")
 def login(body: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     ip = request.client.host if request.client else "127.0.0.1"

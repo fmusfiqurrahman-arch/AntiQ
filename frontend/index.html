@@ -29,11 +29,11 @@
       <form id="login-form" class="form-stack">
         <div class="field">
           <label for="login-email">Email</label>
-          <input id="login-email" type="email" value="admin@antiq.local" required autocomplete="username" />
+          <input id="login-email" type="email" placeholder="you@organization.com" required autocomplete="username" />
         </div>
         <div class="field">
           <label for="login-password">Password</label>
-          <input id="login-password" type="password" value="AntiQ-Admin-2026!" required autocomplete="current-password" />
+          <input id="login-password" type="password" placeholder="Enter your password" required autocomplete="current-password" />
         </div>
         <div id="mfa-box" class="field hidden">
           <label for="login-mfa">6-Digit TOTP MFA Code</label>
@@ -43,8 +43,8 @@
         <button type="submit" class="btn btn-primary btn-block" id="login-submit">Sign In Securely</button>
       </form>
 
-      <div class="demo-roles">
-        <div class="demo-roles-title">Quick Showcase Accounts (Argon2id + ES256 JWT + RBAC)</div>
+      <div id="demo-roles-box" class="demo-roles hidden">
+        <div class="demo-roles-title">Demo Mode Active — Quick Showcase Accounts (Argon2id + ES256 JWT)</div>
         <div class="demo-role-grid">
           <button type="button" class="role-chip" data-email="admin@antiq.local" data-pass="AntiQ-Admin-2026!">Org Admin</button>
           <button type="button" class="role-chip" data-email="engineer@antiq.local" data-pass="AntiQ-Engineer-2026!">Security Engineer</button>
@@ -61,7 +61,8 @@
 
   <!-- Main SOC Shell -->
   <div id="app-shell" class="app-shell hidden">
-    <aside class="sidebar">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
+    <aside id="sidebar-drawer" class="sidebar">
       <div class="sidebar-header">
         <div class="brand-hex small" aria-hidden="true">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -146,6 +147,9 @@
     <main class="main-area">
       <header class="topbar">
         <div class="topbar-title-group">
+          <button id="mobile-menu-btn" class="btn btn-secondary btn-sm mobile-only" aria-label="Toggle navigation menu" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          </button>
           <div class="topbar-accent-line" aria-hidden="true"></div>
           <div>
             <h2 id="view-title">Overview &amp; Quantum Readiness</h2>

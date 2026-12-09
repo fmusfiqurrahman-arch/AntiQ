@@ -10,7 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit
-from app.core.database import get_db
+from app.core.database import SessionLocal, get_db
+from app.core.job_queue import job_queue
+from app.core.logging_utils import logger
 from app.core.rbac import CurrentUser, require_permission
 from app.domain.scope_guard import (
     expand_targets_input,
@@ -65,93 +67,91 @@ class AnalyzeCertRequest(BaseModel):
     pem: str = Field(..., min_length=32, max_length=65536)
 
 
-def _execute_tls_job_sync(
-    db: Session,
+def _run_tls_job_background(
     *,
-    org: Organization,
-    scope: ScopeAuthorization,
-    job: ScanJob,
+    organization_id: str,
+    scope_id: str,
+    job_id: str,
     targets: List[str],
     ports: List[int],
     probes: List[str],
     exposure: str,
     confidentiality_years: Optional[int],
-) -> Dict[str, Any]:
-    """Execute scan with per-target isolation & re-check DNS/IP at connect time (FR-002, NFR-005)."""
-    job.status = "running"
-    job.started_at = datetime.now(timezone.utc)
-    db.flush()
+) -> None:
+    """Execute scan asynchronously in worker pool with per-target isolation & DNS pinning (FR-002, Gap 3)."""
+    db = SessionLocal()
+    try:
+        org = db.get(Organization, organization_id)
+        scope = db.get(ScopeAuthorization, scope_id)
+        job = db.get(ScanJob, job_id)
+        if not org or not scope or not job:
+            return
+        job.status = "running"
+        job.started_at = datetime.now(timezone.utc)
+        db.commit()
 
-    results_summary = []
-    for raw_t in targets:
-        for port in ports:
-            # Defense in depth: re-resolve & validate right before connecting (FR-002)
-            resolved, err = resolve_and_validate_target(
-                raw_t, port, scope.allowed_cidrs, scope.allowed_hostnames, scope.allowed_ports
-            )
-            if err or not resolved:
-                results_summary.append({"target": raw_t, "port": port, "outcome": "out_of_scope_skipped", "reason": err})
-                continue
-
-            if job.type == "discovery":
-                open_ports = discover_tcp_ports(resolved.ip, [port])
-                if not open_ports:
-                    results_summary.append({"target": raw_t, "ip": resolved.ip, "port": port, "outcome": "refused"})
+        for raw_t in targets:
+            for port in ports:
+                resolved, err = resolve_and_validate_target(
+                    raw_t, port, scope.allowed_cidrs, scope.allowed_hostnames, scope.allowed_ports
+                )
+                if err or not resolved:
                     continue
 
-            # Upsert asset
-            asset = db.execute(
-                select(NetworkAsset).where(
-                    NetworkAsset.organization_id == org.id,
-                    NetworkAsset.ip_address == resolved.ip,
-                    NetworkAsset.port == resolved.port,
-                    NetworkAsset.protocol == "tls",
-                )
-            ).scalar_one_or_none()
-            if not asset:
-                asset = NetworkAsset(
-                    organization_id=org.id,
-                    ip_address=resolved.ip,
-                    hostname=resolved.hostname,
+                if job.type == "discovery":
+                    open_ports = discover_tcp_ports(resolved.ip, [port])
+                    if not open_ports:
+                        continue
+
+                asset = db.execute(
+                    select(NetworkAsset).where(
+                        NetworkAsset.organization_id == org.id,
+                        NetworkAsset.ip_address == resolved.ip,
+                        NetworkAsset.port == resolved.port,
+                        NetworkAsset.protocol == "tls",
+                    )
+                ).scalar_one_or_none()
+                if not asset:
+                    asset = NetworkAsset(
+                        organization_id=org.id,
+                        ip_address=resolved.ip,
+                        hostname=resolved.hostname,
+                        port=resolved.port,
+                        protocol="tls",
+                        asset_type="web_server" if resolved.port in (443, 8443) else "unknown",
+                        asset_type_evidence="observed",
+                        exposure=exposure,
+                        confidentiality_years=confidentiality_years,
+                        tags=["live-scanned"],
+                    )
+                    db.add(asset)
+                    db.flush()
+                elif resolved.hostname and not asset.hostname:
+                    asset.hostname = resolved.hostname
+
+                scan_data = scan_tls_endpoint(
+                    ip=resolved.ip,
                     port=resolved.port,
-                    protocol="tls",
-                    asset_type="web_server" if resolved.port in (443, 8443) else "unknown",
-                    asset_type_evidence="inferred",
-                    exposure=exposure,
-                    confidentiality_years=confidentiality_years,
-                    tags=["live-scanned"],
+                    hostname=resolved.hostname,
+                    probes=probes,
                 )
-                db.add(asset)
-                db.flush()
-            elif resolved.hostname and not asset.hostname:
-                asset.hostname = resolved.hostname
+                scan_data.setdefault("raw_summary", {})["is_demo"] = False
+                persist_scan_observation(db, organization=org, scan_job=job, asset=asset, scan_data=scan_data)
+                db.commit()
 
-            scan_data = scan_tls_endpoint(
-                ip=resolved.ip,
-                port=resolved.port,
-                hostname=resolved.hostname,
-                probes=probes,
-            )
-            persisted = persist_scan_observation(db, organization=org, scan_job=job, asset=asset, scan_data=scan_data)
-            results_summary.append({
-                "asset_id": asset.id,
-                "target": raw_t,
-                "ip": resolved.ip,
-                "port": resolved.port,
-                "outcome": scan_data["outcome"],
-                "tls_version": scan_data.get("tls_version"),
-                "cipher_suite": scan_data.get("cipher_suite"),
-                "key_exchange_group": scan_data.get("key_exchange_group"),
-                "key_exchange_class": scan_data.get("key_exchange_class"),
-                "hybrid_status": scan_data.get("hybrid_status"),
-                "finding_count": persisted["finding_count"],
-                "certificate_subject": (scan_data.get("certificate") or {}).get("subject_dn"),
-            })
-
-    job.status = "completed"
-    job.finished_at = datetime.now(timezone.utc)
-    db.flush()
-    return {"results": results_summary}
+        job.status = "completed"
+        job.finished_at = datetime.now(timezone.utc)
+        db.commit()
+    except Exception as exc:
+        logger.exception("Scan job %s failed: %s", job_id, exc, extra={"job_id": job_id, "job_type": "scan"})
+        job = db.get(ScanJob, job_id)
+        if job:
+            job.status = "failed"
+            job.error_summary = str(exc)[:500]
+            job.finished_at = datetime.now(timezone.utc)
+            db.commit()
+    finally:
+        db.close()
 
 
 @router.post("/scan-jobs", status_code=202)
@@ -199,7 +199,6 @@ def create_scan_job(
             detail=f"Target outside authorized scope: {out_of_scope[0]['message']}",
         )
 
-    org = db.get(Organization, user.organization_id)
     job = ScanJob(
         organization_id=user.organization_id,
         scope_authorization_id=scope.id,
@@ -212,28 +211,32 @@ def create_scan_job(
     db.add(job)
     db.flush()
 
-    exec_out = _execute_tls_job_sync(
-        db,
-        org=org,
-        scope=scope,
-        job=job,
+    record_audit(
+        db, action="scan.queued", organization_id=user.organization_id, actor_user_id=user.id,
+        object_type="scan_job", object_id=job.id, source_ip=user.source_ip,
+        details={"targets": expanded, "ports": body.profile.ports, "status": "queued"},
+    )
+    db.commit()
+
+    # Dispatch to non-blocking background worker pool (Gap 3)
+    job_queue.submit(
+        "scan",
+        job.id,
+        _run_tls_job_background,
+        organization_id=user.organization_id,
+        scope_id=scope.id,
+        job_id=job.id,
         targets=expanded,
         ports=body.profile.ports,
         probes=body.profile.probes,
         exposure=body.exposure,
         confidentiality_years=body.confidentiality_years,
     )
-    record_audit(
-        db, action="scan.create_and_run", organization_id=user.organization_id, actor_user_id=user.id,
-        object_type="scan_job", object_id=job.id, source_ip=user.source_ip,
-        details={"targets": expanded, "ports": body.profile.ports, "status": job.status},
-    )
-    db.commit()
+
     return {
         "id": job.id,
-        "status": job.status,
+        "status": "queued",
         "expected_targets": len(expanded) * len(body.profile.ports),
-        **exec_out,
     }
 
 
@@ -284,6 +287,31 @@ def list_scan_jobs(
     return {"items": items, "total": len(items)}
 
 
+@router.get("/scan-jobs/{job_id}")
+def get_scan_job(
+    job_id: str,
+    user: CurrentUser = Depends(require_permission("scan:read")),
+    db: Session = Depends(get_db),
+):
+    """API-051: Poll async scan job status and summary."""
+    j = db.execute(
+        select(ScanJob).where(ScanJob.id == job_id, ScanJob.organization_id == user.organization_id)
+    ).scalar_one_or_none()
+    if not j:
+        raise HTTPException(status_code=404, detail="Scan job not found")
+    res_rows = db.execute(select(ScanResult).where(ScanResult.scan_job_id == j.id)).scalars().all()
+    return {
+        "id": j.id,
+        "type": j.type,
+        "status": j.status,
+        "targets": j.targets,
+        "result_count": len(res_rows),
+        "error_summary": j.error_summary,
+        "started_at": j.started_at.isoformat() if j.started_at else None,
+        "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+    }
+
+
 @router.get("/scan-jobs/{job_id}/results")
 def get_scan_job_results(
     job_id: str,
@@ -319,6 +347,31 @@ def get_scan_job_results(
             "raw_summary": sr.raw_summary,
         })
     return {"items": items, "total": len(items)}
+
+
+@router.get("/scan-jobs/{job_id}")
+def get_scan_job(
+    job_id: str,
+    user: CurrentUser = Depends(require_permission("scan:read")),
+    db: Session = Depends(get_db),
+):
+    """API-051: Poll async scan job status and summary."""
+    j = db.execute(
+        select(ScanJob).where(ScanJob.id == job_id, ScanJob.organization_id == user.organization_id)
+    ).scalar_one_or_none()
+    if not j:
+        raise HTTPException(status_code=404, detail="Scan job not found")
+    res_rows = db.execute(select(ScanResult).where(ScanResult.scan_job_id == j.id)).scalars().all()
+    return {
+        "id": j.id,
+        "type": j.type,
+        "status": j.status,
+        "targets": j.targets,
+        "result_count": len(res_rows),
+        "error_summary": j.error_summary,
+        "started_at": j.started_at.isoformat() if j.started_at else None,
+        "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+    }
 
 
 @router.get("/scan-jobs/{job_a}/diff/{job_b}")
@@ -392,6 +445,31 @@ def list_certificates(
             "sct_present": c.sct_present,
         })
     return {"items": items, "total": len(items)}
+
+
+@router.get("/scan-jobs/{job_id}")
+def get_scan_job(
+    job_id: str,
+    user: CurrentUser = Depends(require_permission("scan:read")),
+    db: Session = Depends(get_db),
+):
+    """API-051: Poll async scan job status and summary."""
+    j = db.execute(
+        select(ScanJob).where(ScanJob.id == job_id, ScanJob.organization_id == user.organization_id)
+    ).scalar_one_or_none()
+    if not j:
+        raise HTTPException(status_code=404, detail="Scan job not found")
+    res_rows = db.execute(select(ScanResult).where(ScanResult.scan_job_id == j.id)).scalars().all()
+    return {
+        "id": j.id,
+        "type": j.type,
+        "status": j.status,
+        "targets": j.targets,
+        "result_count": len(res_rows),
+        "error_summary": j.error_summary,
+        "started_at": j.started_at.isoformat() if j.started_at else None,
+        "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+    }
 
 
 @router.post("/certificates/analyze")

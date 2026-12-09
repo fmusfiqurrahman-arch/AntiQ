@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit, verify_audit_chain
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import SessionLocal, get_db
+from app.core.job_queue import job_queue
+from app.core.logging_utils import logger
 from app.core.rbac import CurrentUser, require_permission
 from app.domain.report_generator import (
     REPORT_TYPES,
@@ -143,6 +145,49 @@ def _gather_report_dataset(db: Session, org: Organization, report_type: str):
     return summary, headers, rows, notes
 
 
+def _generate_report_background(*, report_id: str, organization_id: str, report_type: str, report_format: str) -> None:
+    db = SessionLocal()
+    try:
+        rep = db.get(Report, report_id)
+        org = db.get(Organization, organization_id)
+        if not rep or not org:
+            return
+        rep.status = "generating"
+        db.commit()
+
+        summary, headers, rows, notes = _gather_report_dataset(db, org, report_type)
+        if report_format == "pdf":
+            content, sha = generate_pdf_report(
+                report_type=report_type,
+                organization_name=org.name,
+                summary_metrics=summary,
+                table_headers=headers,
+                table_rows=rows,
+                notes=notes,
+            )
+        else:
+            content, sha = generate_csv_report(headers, rows)
+
+        settings = get_settings()
+        path = save_report_file(settings.antiq_reports_dir, rep.id, report_format, content)
+        now = datetime.now(timezone.utc)
+        rep.status = "ready"
+        rep.storage_path = path
+        rep.sha256 = sha
+        rep.file_size_bytes = len(content)
+        rep.generated_at = now
+        rep.expires_at = now + timedelta(days=30)
+        db.commit()
+    except Exception as exc:
+        logger.exception("Report generation %s failed: %s", report_id, exc, extra={"job_id": report_id, "job_type": "report"})
+        rep = db.get(Report, report_id)
+        if rep:
+            rep.status = "failed"
+            db.commit()
+    finally:
+        db.close()
+
+
 @router.post("/reports", status_code=202)
 def create_report(
     body: CreateReportRequest,
@@ -154,48 +199,47 @@ def create_report(
     if body.type != "executive" and not user.has_permission("report:create"):
         raise HTTPException(status_code=403, detail="Viewer role may only generate executive reports (API-110)")
 
-    org = db.get(Organization, user.organization_id)
-    summary, headers, rows, notes = _gather_report_dataset(db, org, body.type)
-
     rep = Report(
-        organization_id=org.id,
+        organization_id=user.organization_id,
         requested_by=user.id,
         type=body.type,
         format=body.format,
         parameters=body.parameters,
-        status="generating",
+        status="queued",
     )
     db.add(rep)
     db.flush()
 
-    if body.format == "pdf":
-        content, sha = generate_pdf_report(
-            report_type=body.type,
-            organization_name=org.name,
-            summary_metrics=summary,
-            table_headers=headers,
-            table_rows=rows,
-            notes=notes,
-        )
-    else:
-        content, sha = generate_csv_report(headers, rows)
-
-    settings = get_settings()
-    path = save_report_file(settings.antiq_reports_dir, rep.id, body.format, content)
-    now = datetime.now(timezone.utc)
-    rep.status = "ready"
-    rep.storage_path = path
-    rep.sha256 = sha
-    rep.file_size_bytes = len(content)
-    rep.generated_at = now
-    rep.expires_at = now + timedelta(days=30)
-
     record_audit(
-        db, action="report.generate", organization_id=org.id, actor_user_id=user.id,
+        db, action="report.queued", organization_id=user.organization_id, actor_user_id=user.id,
         object_type="report", object_id=rep.id, source_ip=user.source_ip,
-        details={"type": body.type, "format": body.format, "sha256": sha},
+        details={"type": body.type, "format": body.format},
     )
     db.commit()
+
+    job_queue.submit(
+        "report",
+        rep.id,
+        _generate_report_background,
+        report_id=rep.id,
+        organization_id=user.organization_id,
+        report_type=body.type,
+        report_format=body.format,
+    )
+    return {"id": rep.id, "type": rep.type, "format": rep.format, "status": "queued"}
+
+
+@router.get("/reports/{report_id}")
+def get_report_status(
+    report_id: str,
+    user: CurrentUser = Depends(require_permission("report:read")),
+    db: Session = Depends(get_db),
+):
+    rep = db.execute(
+        select(Report).where(Report.id == report_id, Report.organization_id == user.organization_id)
+    ).scalar_one_or_none()
+    if not rep:
+        raise HTTPException(status_code=404, detail="Report not found")
     return {
         "id": rep.id,
         "type": rep.type,
@@ -203,7 +247,7 @@ def create_report(
         "status": rep.status,
         "sha256": rep.sha256,
         "file_size_bytes": rep.file_size_bytes,
-        "generated_at": rep.generated_at.isoformat(),
+        "generated_at": rep.generated_at.isoformat() if rep.generated_at else None,
     }
 
 

@@ -24,13 +24,25 @@ def test_csv_formula_injection_mitigation_and_secret_redaction():
 
 
 def test_pdf_report_download_and_audit_hash_chain_verification(client):
+    import time
+
     ah = auth_headers(client, "admin@antiq.local", "AntiQ-Admin-2026!")
 
-    # Generate PDF Executive Report
+    # Generate PDF Executive Report asynchronously (HTTP 202 queued -> poll until ready)
     r_gen = client.post("/api/v1/reports", headers=ah, json={"type": "executive", "format": "pdf"})
     assert r_gen.status_code == 202
-    rep = r_gen.json()
-    assert rep["status"] == "ready"
+    rep_id = r_gen.json()["id"]
+    assert r_gen.json()["status"] == "queued"
+
+    rep = None
+    for _ in range(40):
+        r_st = client.get(f"/api/v1/reports/{rep_id}", headers=ah)
+        assert r_st.status_code == 200
+        rep = r_st.json()
+        if rep["status"] == "ready":
+            break
+        time.sleep(0.15)
+    assert rep is not None and rep["status"] == "ready"
     assert len(rep["sha256"]) == 64
 
     # Download PDF with SHA-256 header and Content-Disposition: attachment (SEC-025)

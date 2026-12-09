@@ -58,6 +58,13 @@ def _asset_summary(db: Session, a: NetworkAsset) -> dict:
         if ra and order.get(ra.classification, 0) > order.get(max_class, 0):
             max_class = ra.classification
 
+    is_demo = (
+        "demo-seed" in (a.tags or [])
+        or bool(((latest_res.raw_summary if latest_res else {}) or {}).get("is_demo", False))
+        or str(a.hostname or "").endswith(".example")
+    )
+    provenance = "demo" if is_demo else ("observed" if latest_res else a.asset_type_evidence)
+
     return {
         "id": a.id,
         "ip_address": a.ip_address,
@@ -66,6 +73,8 @@ def _asset_summary(db: Session, a: NetworkAsset) -> dict:
         "protocol": a.protocol,
         "asset_type": a.asset_type,
         "asset_type_evidence": a.asset_type_evidence,
+        "is_demo": is_demo,
+        "provenance": provenance,
         "owner_label": a.owner_label,
         "criticality": a.criticality,
         "exposure": a.exposure,

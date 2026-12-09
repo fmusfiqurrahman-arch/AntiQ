@@ -6,7 +6,7 @@ import os
 import secrets
 from functools import lru_cache
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -47,8 +47,12 @@ class Settings(BaseSettings):
     antiq_scan_max_concurrency: int = 5
     antiq_allow_private_scope_targets: bool = True
 
+    # Storage for generated PDF/CSV reports
     antiq_reports_dir: str = str(PROJECT_ROOT / "reports_storage")
-    antiq_seed_demo_data: bool = True
+    # Explicit Demo Mode: disabled by default in production (Gap 1)
+    antiq_demo_mode: Optional[bool] = None
+    antiq_seed_demo_data: Optional[bool] = None
+    redis_url: str = ""
 
     @property
     def cors_origins(self) -> List[str]:
@@ -57,6 +61,18 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.antiq_env.lower() == "production"
+
+    @property
+    def demo_mode_enabled(self) -> bool:
+        if self.antiq_demo_mode is not None:
+            return self.antiq_demo_mode
+        return not self.is_production
+
+    @property
+    def seed_demo_enabled(self) -> bool:
+        if self.antiq_seed_demo_data is not None:
+            return self.antiq_seed_demo_data
+        return self.demo_mode_enabled
 
     @property
     def kek_bytes(self) -> bytes:

@@ -1,4 +1,4 @@
-# One-Click Cloud Deployment Blueprint for Render.com (Free/Starter Web Service + PostgreSQL)
+# One-Click Cloud Deployment Blueprint for Render.com (Production-safe defaults: Demo Mode OFF)
 services:
   - type: web
     name: antiq-pqc-platform
@@ -11,10 +11,11 @@ services:
         value: production
       - key: ANTIQ_COOKIE_SECURE
         value: "true"
+      - key: ANTIQ_DEMO_MODE
+        value: "false"
       - key: ANTIQ_SEED_DEMO_DATA
-        value: "true"
+        value: "false"
       - key: ANTIQ_KEK_B64
-        generateValue: false
         sync: false
       - key: DATABASE_URL
         fromDatabase:

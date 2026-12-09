@@ -1,5 +1,5 @@
 # AntiQ Deployment Stack — SRS Section 17.13 & NFR-018
-# Isolated networks: core (proxy, api, db), scan (scanner egress), lab (internal-only)
+# Production-safe defaults: no weak password fallbacks, demo mode OFF by default.
 
 services:
   db:
@@ -8,7 +8,7 @@ services:
     environment:
       POSTGRES_DB: antiq
       POSTGRES_USER: antiq_owner
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ChangeMe_StrongPgPass_2026!}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a strong POSTGRES_PASSWORD in .env}
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./deploy/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
@@ -30,11 +30,12 @@ services:
         condition: service_healthy
     environment:
       ANTIQ_ENV: production
-      DATABASE_URL: postgresql+psycopg://antiq_owner:${POSTGRES_PASSWORD:-ChangeMe_StrongPgPass_2026!}@db:5432/antiq
+      DATABASE_URL: postgresql+psycopg://antiq_owner:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/antiq
       ANTIQ_KEK_B64: ${ANTIQ_KEK_B64:?Set 32-byte base64 ANTIQ_KEK_B64 in .env}
       ANTIQ_COOKIE_SECURE: "true"
       ANTIQ_CORS_ORIGINS: ${ANTIQ_CORS_ORIGINS:-https://localhost}
-      ANTIQ_SEED_DEMO_DATA: ${ANTIQ_SEED_DEMO_DATA:-true}
+      ANTIQ_DEMO_MODE: ${ANTIQ_DEMO_MODE:-false}
+      ANTIQ_SEED_DEMO_DATA: ${ANTIQ_SEED_DEMO_DATA:-false}
     volumes:
       - reports_data:/app/reports_storage
     networks:

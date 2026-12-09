@@ -60,6 +60,13 @@ def _finding_dto(db: Session, f: CryptoFinding) -> dict:
     recs = db.execute(
         select(MigrationRecommendation.id).where(MigrationRecommendation.finding_id == f.id)
     ).scalars().all()
+    is_demo = bool(
+        asset
+        and (
+            "demo-seed" in (asset.tags or [])
+            or str(asset.hostname or "").endswith(".example")
+        )
+    )
     return {
         "id": f.id,
         "asset_id": f.asset_id,
@@ -67,6 +74,8 @@ def _finding_dto(db: Session, f: CryptoFinding) -> dict:
         "asset_ip": asset.ip_address if asset else None,
         "asset_port": asset.port if asset else None,
         "asset_exposure": asset.exposure if asset else None,
+        "is_demo": is_demo,
+        "provenance": "demo" if is_demo else f.evidence_type,
         "layer": f.layer,
         "verdict_status": f.verdict_status,
         "rule_id": f.rule_id,
