@@ -43,13 +43,48 @@ window.AntiQViews = (() => {
   // 1. OVERVIEW & QUANTUM READINESS (FR-090, FR-093, FR-094)
   // -------------------------------------------------------------------------
   async function renderOverview(root, ctx) {
-    const data = await api.get("/dashboard/overview");
+    const [data, assetsRes] = await Promise.all([
+      api.get("/dashboard/overview"),
+      api.get("/assets?page_size=50"),
+    ]);
     const r = data.readiness;
     const c = data.counts;
     const mp = data.migration_progress;
     const totalMig = Object.values(mp).reduce((a, b) => a + b, 0) || 1;
     const doneMig = (mp.done || 0) + (mp.validated || 0);
     const migPct = Math.round((doneMig / totalMig) * 100);
+    const P = charts.PALETTE;
+
+    // Build real live Asset Risk Bar Graph items sorted by risk score desc
+    const assetBars = (assetsRes.items || [])
+      .slice()
+      .sort((a, b) => (b.max_risk_score || 0) - (a.max_risk_score || 0))
+      .slice(0, 9)
+      .map((a) => {
+        const s = Number(a.max_risk_score) || 0;
+        const shortName = (a.hostname || a.ip_address).split(".")[0];
+        const col = s >= 80 ? P.critical : s >= 60 ? P.warning : s >= 40 ? P.medium : P.teal;
+        return { label: shortName, sub: a.key_exchange_class === "hybrid" ? "Hybrid" : (a.tls_version || ""), value: s, color: col };
+      });
+
+    // Build real Exposure Mix donut data from live assets
+    const expCounts = { internet: 0, partner: 0, internal: 0 };
+    (assetsRes.items || []).forEach((a) => {
+      if (a.exposure in expCounts) expCounts[a.exposure] += 1;
+    });
+
+    // Build real Protocol Version Vertical Bar Chart data
+    const protoBars = Object.entries(data.protocol_versions || {}).map(([ver, cnt]) => ({
+      label: ver,
+      value: cnt,
+      color: ver === "TLSv1.3" ? P.cyan : ver === "TLSv1.2" ? P.warning : P.critical,
+    }));
+
+    const hybridCnt = (data.kex_classes.hybrid || 0) + (data.kex_classes.pqc || 0);
+    const classicalCnt = data.kex_classes.classical || 0;
+    const kexTot = hybridCnt + classicalCnt || 1;
+    const hybridShare = Math.round((hybridCnt / kexTot) * 100);
+    const classicalShare = 100 - hybridShare;
 
     function sevDotHtml(sev) {
       const s = (sev || "informational").toLowerCase();
@@ -69,7 +104,7 @@ window.AntiQViews = (() => {
               <div class="kpi-value">${c.total_assets}</div>
               <span class="kpi-delta">${c.hybrid_ready_assets} PQC</span>
             </div>
-            ${charts.sparklineSvg([27, 25, 24, 25, 20, 21, 16, 17, 11, 7], "#36B8C8", "assets")}
+            ${charts.sparklineSvg([27, 25, 24, 25, 20, 21, 16, 17, 11, 7], P.cyan, "assets")}
           </div>
           <div class="kpi-sub">${c.hybrid_ready_assets} hybrid/PQC KEX observed · ${c.certificates} certs</div>
         </div>
@@ -83,7 +118,7 @@ window.AntiQViews = (() => {
             <div class="kpi-value-group">
               <div class="kpi-value" style="color:var(--red)">${c.open_critical} <span style="font-size:20px;color:var(--amber);">/ ${c.open_high}</span></div>
             </div>
-            ${charts.sparklineSvg([26, 25, 22, 24, 18, 20, 14, 17, 10, 8], "#E05260", "crit")}
+            ${charts.sparklineSvg([26, 25, 22, 24, 18, 20, 14, 17, 10, 8], P.critical, "crit")}
           </div>
           <div class="kpi-sub">${c.open_findings} total open cryptographic findings</div>
         </div>
@@ -97,7 +132,7 @@ window.AntiQViews = (() => {
             <div class="kpi-value-group">
               <div class="kpi-value">${c.active_scopes}</div>
             </div>
-            ${charts.sparklineSvg([27, 26, 25, 22, 23, 19, 16, 18, 12, 7], "#28B99A", "scopes")}
+            ${charts.sparklineSvg([27, 26, 25, 22, 23, 19, 16, 18, 12, 7], P.teal, "scopes")}
           </div>
           <div class="kpi-sub">Defense-in-depth scope enforcement active</div>
         </div>
@@ -109,12 +144,13 @@ window.AntiQViews = (() => {
           </div>
           <div class="kpi-middle" style="align-items:center;">
             <div class="kpi-value" style="color:var(--cyan)">${migPct}%</div>
-            <div class="kpi-inline-bar"><div class="kpi-inline-fill" style="width:${Math.max(4, migPct)}%"></div></div>
+            <div class="kpi-inline-bar"><div class="kpi-inline-fill" style="width:${Math.max(5, migPct)}%"></div></div>
           </div>
           <div class="kpi-sub">${mp.in_progress} in progress · ${mp.blocked} blocked · ${mp.done} done</div>
         </div>
       </div>
 
+      <!-- Row 2: Readiness Gauge + Risk Donut Chart -->
       <div class="grid grid-readiness mb-2">
         <div class="card">
           <div class="card-header">
@@ -184,6 +220,62 @@ window.AntiQViews = (() => {
         </div>
       </div>
 
+      <!-- Row 3: Live Data Graphs (Asset Quantum Risk Bar Graph + KEX/Protocol & Exposure Charts) -->
+      <div class="grid grid-2-1 mb-2">
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title-wrap">
+              <svg class="card-icon" style="color:var(--cyan)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="8"/><rect x="12" y="6" width="3" height="12"/><rect x="17" y="13" width="3" height="5"/></svg>
+              <h3 class="card-title">Quantum Risk Score by Monitored Asset (0–100)</h3>
+            </div>
+            <div class="chart-legend">
+              <span class="chart-legend-item"><span class="chart-swatch" style="background:${P.critical}"></span>Critical</span>
+              <span class="chart-legend-item"><span class="chart-swatch" style="background:${P.warning}"></span>High</span>
+              <span class="chart-legend-item"><span class="chart-swatch" style="background:${P.medium}"></span>Medium</span>
+              <span class="chart-legend-item"><span class="chart-swatch" style="background:${P.teal}"></span>Low/Hybrid</span>
+            </div>
+          </div>
+          ${charts.verticalBarChart(assetBars, { width: 640, height: 196, maxY: 100, ticks: [0, 20, 40, 60, 80, 100], ariaLabel: "Quantum risk score per asset" })}
+        </div>
+
+        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+          <div>
+            <div class="card-header">
+              <div class="card-title-wrap">
+                <svg class="card-icon" style="color:var(--teal)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
+                <h3 class="card-title">TLS &amp; Key-Exchange Posture</h3>
+              </div>
+              <span class="badge badge-informational mono">Live CBOM</span>
+            </div>
+
+            <div class="factor-head">
+              <span>Key-Exchange Split (Hybrid vs Classical)</span>
+              <span class="mono" style="color:var(--teal)">${hybridShare}% PQC</span>
+            </div>
+            <div class="stacked-bar mb-2">
+              <div class="stacked-seg" style="width:${hybridShare}%;background:${P.teal};" title="Hybrid/PQC: ${hybridCnt}"></div>
+              <div class="stacked-seg" style="width:${classicalShare}%;background:${P.critical};" title="Classical: ${classicalCnt}"></div>
+            </div>
+            <div class="chart-legend mb-2">
+              <span class="chart-legend-item"><span class="chart-swatch" style="background:${P.teal}"></span>Hybrid/PQC (${hybridCnt})</span>
+              <span class="chart-legend-item"><span class="chart-swatch" style="background:${P.critical}"></span>Classical Shor-Vuln (${classicalCnt})</span>
+            </div>
+
+            <div class="muted mb-1">Observed TLS Protocol Versions</div>
+            ${charts.verticalBarChart(protoBars, { width: 320, height: 112, maxY: Math.max(...protoBars.map((p) => p.value), 1), ticks: [0, Math.max(...protoBars.map((p) => p.value), 1)], ariaLabel: "Observed TLS versions" })}
+          </div>
+
+          <div class="info-strip" style="margin-top:8px;">
+            <div class="info-strip-left">
+              <svg width="14" height="14" style="color:var(--cyan);flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+              <span>Hybrid X25519MLKEM768 recommended for HNDL mitigation.</span>
+            </div>
+            <button class="btn-link" data-goto="migration" style="white-space:nowrap;">Roadmap &rarr;</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 4: Alerts Table + Asset Exposure Mix Donut -->
       <div class="grid grid-2-1">
         <div class="card">
           <div class="card-header">
@@ -214,32 +306,26 @@ window.AntiQViews = (() => {
           <div>
             <div class="card-header">
               <div class="card-title-wrap">
-                <svg class="card-icon" style="color:var(--cyan)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
-                <h3 class="card-title">Observed TLS &amp; Key-Exchange Mix</h3>
+                <svg class="card-icon" style="color:var(--warning)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>
+                <h3 class="card-title">HNDL Exposure Surface</h3>
               </div>
-              <span class="badge badge-informational mono">KEX: live</span>
+              <button class="btn btn-secondary btn-xs" data-goto="assets">CBOM &rarr;</button>
             </div>
-            ${charts.horizontalBars(
-              Object.entries(data.kex_classes)
-                .filter(([k, v]) => k === "hybrid" || k === "classical" || v > 0)
-                .map(([k, v]) => ({ label: `KEX: ${k}`, value: v, decimals: 0 })),
-              "assets",
-              (it) => (it.label.includes("hybrid") || it.label.includes("pqc") ? "#28B99A" : it.label.includes("classical") ? "#36B8C8" : "#94A3B8")
-            )}
-            <div class="mt-2">
-              <div class="muted mb-1">Protocol Versions Observed</div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                ${Object.entries(data.protocol_versions).map(([ver, cnt]) => `<span class="badge badge-cyan mono">${esc(ver)}: ${cnt}</span>`).join("")}
-              </div>
-            </div>
+            ${charts.compactDonut([
+              { label: "Internet-Facing", value: expCounts.internet, color: P.critical },
+              { label: "Partner Network", value: expCounts.partner, color: P.warning },
+              { label: "Internal Only", value: expCounts.internal, color: P.cyan },
+            ], "Assets")}
           </div>
 
-          <div class="info-strip">
-            <div class="info-strip-left">
-              <svg width="14" height="14" style="color:var(--cyan);flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
-              <span>Hybrid key exchange is recommended for PQC readiness.</span>
-            </div>
-            <button class="btn-link" data-goto="migration" style="white-space:nowrap;">View Details &rarr;</button>
+          <div class="mt-2">
+            <div class="muted mb-1">Recent Scoped Scan Jobs</div>
+            ${(data.recent_scans || []).slice(0, 3).map((s) => `
+              <div class="mono" style="display:flex;justify-content:space-between;padding:5px 0;border-top:1px solid var(--border-subtle);">
+                <span>${esc(s.type.toUpperCase())} · ${s.targets_count} target${s.targets_count === 1 ? "" : "s"}</span>
+                <span style="color:var(--teal)">${esc(s.status)}</span>
+              </div>
+            `).join("")}
           </div>
         </div>
       </div>
@@ -1120,27 +1206,30 @@ window.AntiQViews = (() => {
       ${latest ? `
         <div class="grid grid-2 mb-2">
           <div class="card">
-            <div class="card-header"><h3 class="card-title">Mean Latency / Throughput Comparison</h3><span class="badge badge-cyan mono">${esc(latest.category)}</span></div>
-            ${charts.horizontalBars(
-              latest.records.map((r) => ({ label: `${r.algorithm} (${r.metric})`, value: r.mean, decimals: 3 })),
-              latest.records[0]?.unit || "ms",
-              (it) => (it.label.includes("ML-") || it.label.includes("Hybrid") ? "#36B8C8" : "#5B8EC9")
+            <div class="card-header"><h3 class="card-title">Mean Latency / Throughput Graph</h3><span class="badge badge-cyan mono">${esc(latest.category)}</span></div>
+            ${charts.verticalBarChart(
+              latest.records.map((r) => ({
+                label: r.algorithm.replace("TLS 1.3 ", "").slice(0, 11),
+                sub: r.metric.slice(0, 9),
+                value: r.mean,
+                color: (r.algorithm.includes("ML-") || r.algorithm.includes("Hybrid")) ? charts.PALETTE.cyan : charts.PALETTE.teal,
+              })),
+              { width: 560, height: 210, decimals: 2, unit: "", ariaLabel: "Benchmark latency graph" }
             )}
           </div>
           <div class="card">
-            <div class="card-header"><h3 class="card-title">Wire Artifact Sizes (Bytes — FR-084)</h3></div>
-            ${charts.horizontalBars(
+            <div class="card-header"><h3 class="card-title">Wire Artifact Sizes Graph (Bytes — FR-084)</h3></div>
+            ${charts.verticalBarChart(
               latest.records
                 .filter((r, idx, arr) => arr.findIndex((x) => x.algorithm === r.algorithm) === idx)
                 .map((r) => ({
-                  label: r.algorithm,
+                  label: r.algorithm.replace("TLS 1.3 ", "").slice(0, 11),
                   value: r.sizes_bytes?.total_handshake_bytes || r.sizes_bytes?.signature || r.sizes_bytes?.public_key || r.sizes_bytes?.chunk_bytes || 0,
-                  decimals: 0,
+                  color: (r.algorithm.includes("ML-") || r.algorithm.includes("Hybrid")) ? charts.PALETTE.warning : charts.PALETTE.teal,
                 })),
-              "bytes",
-              (it) => (it.label.includes("ML-") || it.label.includes("Hybrid") ? "#E9A23B" : "#28B99A")
+              { width: 560, height: 210, decimals: 0, ariaLabel: "Wire artifact sizes graph" }
             )}
-            <div class="muted mt-2 mono">Env: ${esc(latest.environment?.cpu_model || "")} • ${esc(latest.environment?.os || "")} • ${esc(latest.environment?.pqc_provider || "")}</div>
+            <div class="muted mt-2 mono">Env: ${esc(latest.environment?.cpu_model || "")} · ${esc(latest.environment?.os || "")} · ${esc(latest.environment?.pqc_provider || "")}</div>
           </div>
         </div>
 
