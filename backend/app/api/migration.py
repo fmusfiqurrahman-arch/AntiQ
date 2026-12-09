@@ -16,7 +16,7 @@ from app.domain.migration_engine import (
     build_wave_roadmap,
     load_migration_catalog,
 )
-from app.models.tables import CryptoFinding, MigrationRecommendation, NetworkAsset, RiskAssessment
+from app.models.tables import CryptoFinding, MigrationRecommendation, NetworkAsset, RiskAssessment, ScanJob, ScanResult
 
 router = APIRouter(prefix="/migration", tags=["PQC Migration"])
 
@@ -155,6 +155,66 @@ def generate_roadmap(
     )
     db.commit()
     return roadmap
+
+
+@router.get("/compare")
+def compare_migration_posture(
+    baseline_scan_id: str,
+    current_scan_id: str,
+    user: CurrentUser = Depends(require_permission("migration:read")),
+    db: Session = Depends(get_db),
+):
+    """API-093 / FR-075: Before/after migration posture comparison between two scan jobs."""
+    ja = db.execute(select(ScanJob).where(ScanJob.id == baseline_scan_id, ScanJob.organization_id == user.organization_id)).scalar_one_or_none()
+    jb = db.execute(select(ScanJob).where(ScanJob.id == current_scan_id, ScanJob.organization_id == user.organization_id)).scalar_one_or_none()
+    if not ja or not jb:
+        raise HTTPException(status_code=404, detail="Baseline or current scan job not found")
+
+    res_a = db.execute(select(ScanResult).where(ScanResult.scan_job_id == ja.id)).scalars().all()
+    res_b = db.execute(select(ScanResult).where(ScanResult.scan_job_id == jb.id)).scalars().all()
+
+    def _summarize(rows):
+        total = len(rows)
+        hybrid = sum(1 for r in rows if r.key_exchange_class in ("hybrid", "pqc"))
+        classical = sum(1 for r in rows if r.key_exchange_class == "classical")
+        tls13 = sum(1 for r in rows if r.tls_version == "TLSv1.3")
+        return {
+            "endpoints_scanned": total,
+            "hybrid_pqc_kex": hybrid,
+            "classical_kex": classical,
+            "tls13_count": tls13,
+            "hybrid_ratio_pct": round((hybrid / total) * 100, 1) if total else 0.0,
+        }
+
+    sum_a = _summarize(res_a)
+    sum_b = _summarize(res_b)
+    map_a = {r.asset_id: r for r in res_a}
+    map_b = {r.asset_id: r for r in res_b}
+
+    improvements = []
+    regressions = []
+    for aid, rb in map_b.items():
+        ra = map_a.get(aid)
+        asset = db.get(NetworkAsset, aid)
+        label = (asset.hostname or asset.ip_address) if asset else aid
+        if ra and ra.key_exchange_class == "classical" and rb.key_exchange_class in ("hybrid", "pqc"):
+            improvements.append({"asset": label, "before": ra.key_exchange_group, "after": rb.key_exchange_group})
+        elif ra and ra.key_exchange_class in ("hybrid", "pqc") and rb.key_exchange_class == "classical":
+            regressions.append({"asset": label, "before": ra.key_exchange_group, "after": rb.key_exchange_group})
+
+    return {
+        "baseline_scan_id": baseline_scan_id,
+        "current_scan_id": current_scan_id,
+        "baseline": sum_a,
+        "current": sum_b,
+        "delta": {
+            "hybrid_pqc_kex_delta": sum_b["hybrid_pqc_kex"] - sum_a["hybrid_pqc_kex"],
+            "hybrid_ratio_pct_delta": round(sum_b["hybrid_ratio_pct"] - sum_a["hybrid_ratio_pct"], 1),
+            "tls13_delta": sum_b["tls13_count"] - sum_a["tls13_count"],
+        },
+        "improvements": improvements,
+        "regressions": regressions,
+    }
 
 
 @router.get("/catalog")

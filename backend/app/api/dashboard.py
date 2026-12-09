@@ -3,14 +3,17 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.core.audit import record_audit
 from app.core.database import get_db
 from app.core.rbac import CurrentUser, get_current_user
 from app.domain.risk_engine import compute_quantum_readiness_score
 from app.models.tables import (
+    AlertAcknowledgement,
     AuditLog,
     Certificate,
     CryptoFinding,
@@ -72,6 +75,11 @@ def dashboard_overview(user: CurrentUser = Depends(get_current_user), db: Sessio
         else:
             kex_classes["unknown"] += 1
 
+    ack_rows = db.execute(
+        select(AlertAcknowledgement).where(AlertAcknowledgement.organization_id == org.id)
+    ).scalars().all()
+    ack_map = {ak.alert_key: ak for ak in ack_rows}
+
     alerts = []
     open_critical = 0
     open_high = 0
@@ -90,13 +98,18 @@ def dashboard_overview(user: CurrentUser = Depends(get_current_user), db: Sessio
                 open_high += 1
             if cls in ("critical", "high") and len(alerts) < 8:
                 a = asset_map.get(f.asset_id)
+                akey = f"finding:{f.id}"
+                ack = ack_map.get(akey)
                 alerts.append({
+                    "alert_key": akey,
                     "severity": cls,
                     "type": "finding",
                     "title": f.title,
                     "asset": (a.hostname or a.ip_address) if a else f.asset_id,
                     "score": ra.score if ra else 0,
                     "finding_id": f.id,
+                    "acknowledged": ack is not None,
+                    "assigned_to": ack.assigned_to if ack else None,
                 })
 
     # Certificate expiry alerts (30/14/7 days, FR-094)
@@ -105,12 +118,17 @@ def dashboard_overview(user: CurrentUser = Depends(get_current_user), db: Sessio
         na = c.not_after if c.not_after.tzinfo else c.not_after.replace(tzinfo=timezone.utc)
         days = (na - now).days
         if days <= 30:
+            akey = f"cert:{c.id}"
+            ack = ack_map.get(akey)
             alerts.append({
+                "alert_key": akey,
                 "severity": "critical" if days <= 7 else "high",
                 "type": "cert_expiry",
                 "title": f"Certificate {'expired' if days < 0 else f'expires in {days}d'}: {c.subject_dn}",
                 "asset": (c.san[0] if c.san else c.subject_dn),
                 "days_left": days,
+                "acknowledged": ack is not None,
+                "assigned_to": ack.assigned_to if ack else None,
             })
 
     # Scope violation alerts
@@ -121,12 +139,17 @@ def dashboard_overview(user: CurrentUser = Depends(get_current_user), db: Sessio
         .limit(4)
     ).scalars().all()
     for da in denied_audits:
+        akey = f"audit:{da.id}"
+        ack = ack_map.get(akey)
         alerts.append({
+            "alert_key": akey,
             "severity": "medium",
             "type": "security_event",
             "title": f"Denied event: {da.action}",
             "asset": da.source_ip or "API",
             "occurred_at": da.occurred_at_iso,
+            "acknowledged": ack is not None,
+            "assigned_to": ack.assigned_to if ack else None,
         })
 
     readiness = compute_quantum_readiness_score(
@@ -197,3 +220,45 @@ def dashboard_overview(user: CurrentUser = Depends(get_current_user), db: Sessio
         ],
         "alerts": alerts[:10],
     }
+
+
+class AcknowledgeAlertRequest(BaseModel):
+    alert_key: str = Field(..., min_length=3, max_length=160)
+    assigned_to: str | None = Field(default=None, max_length=120)
+    note: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/dashboard/alerts/acknowledge")
+def acknowledge_alert(
+    body: AcknowledgeAlertRequest,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """FR-094: Acknowledge and optionally assign an alert in the SOC Alerts Panel."""
+    existing = db.execute(
+        select(AlertAcknowledgement).where(
+            AlertAcknowledgement.organization_id == user.organization_id,
+            AlertAcknowledgement.alert_key == body.alert_key,
+        )
+    ).scalar_one_or_none()
+    if existing:
+        existing.assigned_to = body.assigned_to or existing.assigned_to
+        existing.note = body.note or existing.note
+        existing.acknowledged_by = user.id
+    else:
+        db.add(
+            AlertAcknowledgement(
+                organization_id=user.organization_id,
+                alert_key=body.alert_key,
+                acknowledged_by=user.id,
+                assigned_to=body.assigned_to,
+                note=body.note,
+            )
+        )
+    record_audit(
+        db, action="alert.acknowledge", organization_id=user.organization_id, actor_user_id=user.id,
+        object_type="alert", object_id=body.alert_key, source_ip=user.source_ip,
+        details={"assigned_to": body.assigned_to, "note": body.note},
+    )
+    db.commit()
+    return {"alert_key": body.alert_key, "acknowledged": True, "assigned_to": body.assigned_to}

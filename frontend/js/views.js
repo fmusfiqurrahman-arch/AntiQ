@@ -318,7 +318,7 @@ window.AntiQViews = (() => {
           </div>
           <div class="table-wrap table-clean">
             <table>
-              <thead><tr><th>Severity</th><th>Category</th><th>Alert</th><th>Target</th></tr></thead>
+              <thead><tr><th>Severity</th><th>Category</th><th>Alert</th><th>Target</th><th>Action</th></tr></thead>
               <tbody>
                 ${(data.alerts || []).slice(0, 6).map((a) => `
                   <tr>
@@ -326,8 +326,14 @@ window.AntiQViews = (() => {
                     <td class="mono muted">${esc(a.type)}</td>
                     <td style="color:var(--text-0);">${esc(a.title)}</td>
                     <td class="mono">${esc(a.asset)}</td>
+                    <td>
+                      ${a.acknowledged
+                        ? `<span class="badge badge-emerald" title="Acknowledged">Ack'd</span>`
+                        : `<button class="btn btn-ghost btn-xs ack-alert-btn" data-key="${esc(a.alert_key || "")}">Ack</button>`
+                      }
+                    </td>
                   </tr>
-                `).join("") || `<tr><td colspan="4" class="muted">No active alerts.</td></tr>`}
+                `).join("") || `<tr><td colspan="5" class="muted">No active alerts.</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -364,6 +370,18 @@ window.AntiQViews = (() => {
 
     root.querySelectorAll("[data-goto]").forEach((btn) => {
       btn.addEventListener("click", () => ctx.navigate(btn.dataset.goto));
+    });
+
+    root.querySelectorAll(".ack-alert-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api.post("/dashboard/alerts/acknowledge", { alert_key: btn.dataset.key });
+          ctx.toast("Alert acknowledged and recorded in audit log.");
+          renderOverview(root, ctx);
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
     });
   }
 
@@ -450,13 +468,41 @@ window.AntiQViews = (() => {
                   <td class="mono">${esc((j.targets || []).slice(0, 3).join(", "))}${(j.targets || []).length > 3 ? ` +${j.targets.length - 3}` : ""}</td>
                   <td class="mono">${j.result_count}</td>
                   <td class="mono">${esc((j.finished_at || "").replace("T", " ").slice(0, 19))}</td>
-                  <td><button class="btn btn-secondary btn-xs view-job-btn" data-id="${esc(j.id)}">Inspect Wire Evidence</button></td>
+                  <td>
+                    <button class="btn btn-secondary btn-xs view-job-btn" data-id="${esc(j.id)}">Inspect Wire Evidence</button>
+                    ${(j.status === "queued" || j.status === "running") ? `<button class="btn btn-danger btn-xs cancel-job-btn" data-id="${esc(j.id)}">Cancel</button>` : ""}
+                  </td>
                 </tr>
               `).join("")}
             </tbody>
           </table>
         </div>
       </div>
+
+      ${(jobsData.items || []).length >= 2 ? `
+        <div class="card mt-2">
+          <div class="card-header">
+            <h3 class="card-title">Compare Two Scans — Cryptographic Posture Diff (FR-011 / API-054)</h3>
+            <span class="badge badge-cyan">New / Removed / Changed KEX</span>
+          </div>
+          <form id="scan-diff-form" class="form-row">
+            <div class="field">
+              <label for="diff-job-a">Baseline Scan Job</label>
+              <select id="diff-job-a">
+                ${(jobsData.items || []).map((j, idx) => `<option value="${esc(j.id)}" ${idx === 1 ? "selected" : ""}>${esc(j.id.slice(0, 8))} · ${esc(j.type.toUpperCase())} (${j.result_count} results)</option>`).join("")}
+              </select>
+            </div>
+            <div class="field">
+              <label for="diff-job-b">Current Scan Job</label>
+              <select id="diff-job-b">
+                ${(jobsData.items || []).map((j, idx) => `<option value="${esc(j.id)}" ${idx === 0 ? "selected" : ""}>${esc(j.id.slice(0, 8))} · ${esc(j.type.toUpperCase())} (${j.result_count} results)</option>`).join("")}
+              </select>
+            </div>
+            <button type="submit" class="btn btn-secondary btn-sm">Compare Scans</button>
+          </form>
+          <div id="scan-diff-out" class="mt-2"></div>
+        </div>
+      ` : ""}
     `;
 
     root.querySelectorAll(".preset-host").forEach((b) => {
@@ -516,6 +562,40 @@ window.AntiQViews = (() => {
         ctx.openModal(`Scan Job Results (${b.dataset.id.slice(0, 8)})`, `<pre class="code-box">${esc(JSON.stringify(res.items, null, 2))}</pre>`);
       });
     });
+
+    root.querySelectorAll(".cancel-job-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          await api.post(`/scan-jobs/${b.dataset.id}/cancel`);
+          ctx.toast(`Scan job ${b.dataset.id.slice(0, 8)} canceled (SEC-012).`);
+          renderScanner(root, ctx);
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
+    });
+
+    const diffForm = root.querySelector("#scan-diff-form");
+    if (diffForm) {
+      diffForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const a = root.querySelector("#diff-job-a").value;
+        const b = root.querySelector("#diff-job-b").value;
+        const out = root.querySelector("#scan-diff-out");
+        try {
+          const d = await api.get(`/scan-jobs/${a}/diff/${b}`);
+          out.innerHTML = `
+            <div class="alert alert-info mb-1">
+              <b>Scan Diff (${esc(a.slice(0, 8))} &rarr; ${esc(b.slice(0, 8))}):</b>
+              ${d.new.length} new endpoint(s) · ${d.removed.length} removed · ${d.changed.length} changed TLS/KEX
+            </div>
+            <pre class="code-box">${esc(JSON.stringify(d, null, 2))}</pre>
+          `;
+        } catch (err) {
+          out.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+        }
+      });
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -612,20 +692,35 @@ window.AntiQViews = (() => {
   // 4. ASSET CBOM & CERTIFICATE ANALYZER (FR-006, FR-091, FR-092, API-062)
   // -------------------------------------------------------------------------
   async function renderAssets(root, ctx) {
-    const [assetsData, certsData] = await Promise.all([api.get("/assets"), api.get("/certificates")]);
+    const [assetsData, certsData, scopesData] = await Promise.all([
+      api.get("/assets"),
+      api.get("/certificates"),
+      api.get("/scope-authorizations").catch(() => ({ items: [] })),
+    ]);
+    const approvedScopes = (scopesData.items || []).filter((s) => s.status === "approved");
 
     root.innerHTML = `
       <div class="card mb-2">
         <div class="card-header">
           <h3 class="card-title">Cryptographic Bill of Materials (CBOM) — ${assetsData.total} Assets</h3>
-          <div class="form-row" style="gap:8px;">
-            <input id="asset-search" placeholder="Search host, IP, owner, tag..." style="min-width:220px;" />
+          <div class="form-row" style="gap:8px;flex-wrap:wrap;">
+            <input id="asset-search" placeholder="Search host, IP, owner, tag..." style="min-width:190px;" />
             <select id="asset-exp-filter">
               <option value="">All Exposures</option>
               <option value="internet">Internet</option>
               <option value="partner">Partner</option>
               <option value="internal">Internal</option>
             </select>
+            <select id="asset-risk-filter">
+              <option value="">All Risks</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+              <option value="informational">Informational</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" id="import-csv-btn">Import CSV</button>
+            <button class="btn btn-primary btn-sm" id="export-cbom-btn">Export CBOM CSV</button>
           </div>
         </div>
         <div class="table-wrap">
@@ -643,14 +738,15 @@ window.AntiQViews = (() => {
           <div class="card-header"><h3 class="card-title">Deduplicated X.509 Certificate Inventory (${certsData.total})</h3></div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Subject</th><th>Public Key</th><th>Signature</th><th>Expires</th></tr></thead>
+              <thead><tr><th>Subject</th><th>Public Key</th><th>Signature</th><th>Expires</th><th>Inspect</th></tr></thead>
               <tbody>
                 ${(certsData.items || []).map((c) => `
                   <tr>
-                    <td class="mono">${esc(c.subject_dn.slice(0, 42))}</td>
+                    <td class="mono">${esc(c.subject_dn.slice(0, 38))}</td>
                     <td class="mono">${esc(c.pubkey_algorithm.toUpperCase())}-${esc(c.pubkey_param)}</td>
                     <td class="mono">${esc(c.signature_algorithm_name || c.signature_algorithm_oid)}</td>
                     <td><span class="badge ${c.days_until_expiry <= 30 ? "badge-critical" : "badge-emerald"}">${c.days_until_expiry}d</span></td>
+                    <td><button class="btn btn-ghost btn-xs cert-chain-btn" data-id="${esc(c.id)}">Chain</button></td>
                   </tr>
                 `).join("")}
               </tbody>
@@ -678,8 +774,10 @@ window.AntiQViews = (() => {
     function drawRows() {
       const q = root.querySelector("#asset-search").value.toLowerCase();
       const exp = root.querySelector("#asset-exp-filter").value;
+      const risk = root.querySelector("#asset-risk-filter").value;
       const rows = (assetsData.items || []).filter((a) => {
         if (exp && a.exposure !== exp) return false;
+        if (risk && (a.risk_classification || "").toLowerCase() !== risk) return false;
         if (q && !`${a.hostname || ""} ${a.ip_address} ${a.owner_label || ""} ${(a.tags || []).join(" ")}`.toLowerCase().includes(q)) return false;
         return true;
       });
@@ -726,9 +824,57 @@ window.AntiQViews = (() => {
                 <div class="muted mt-1">${esc(f.description)}</div>
               </div>
             `).join("")}
+            <h4 class="mt-2">Edit Asset Business Context (FR-009 / API-034)</h4>
+            <form id="asset-edit-form" class="form-stack mb-2">
+              <div class="form-row">
+                <div class="field">
+                  <label>Owner Label</label>
+                  <input id="ae-owner" value="${esc(d.owner_label || "")}" placeholder="Platform Security Team" />
+                </div>
+                <div class="field" style="max-width:130px;">
+                  <label>Exposure</label>
+                  <select id="ae-exp">
+                    ${["internet", "partner", "internal"].map((x) => `<option value="${x}" ${d.exposure === x ? "selected" : ""}>${x}</option>`).join("")}
+                  </select>
+                </div>
+                <div class="field" style="max-width:110px;">
+                  <label>Criticality (1-5)</label>
+                  <input id="ae-crit" type="number" min="1" max="5" value="${d.criticality ?? 3}" />
+                </div>
+                <div class="field" style="max-width:120px;">
+                  <label>Conf. (Years)</label>
+                  <input id="ae-conf" type="number" min="0" max="100" value="${d.confidentiality_years ?? 5}" />
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label>Tags (comma-separated)</label>
+                  <input id="ae-tags" value="${esc((d.tags || []).join(", "))}" placeholder="pci, tier-1, external" />
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm">Save Context &amp; Re-Score</button>
+              </div>
+            </form>
             <h4 class="mt-2">Certificate Chain (${d.certificates.length})</h4>
             <pre class="code-box">${esc(JSON.stringify(d.certificates, null, 2))}</pre>
-          `);
+          `, (modalBody) => {
+            modalBody.querySelector("#asset-edit-form").addEventListener("submit", async (ev) => {
+              ev.preventDefault();
+              try {
+                await api.patch(`/assets/${d.id}`, {
+                  owner_label: modalBody.querySelector("#ae-owner").value.trim() || null,
+                  exposure: modalBody.querySelector("#ae-exp").value,
+                  criticality: Number(modalBody.querySelector("#ae-crit").value),
+                  confidentiality_years: Number(modalBody.querySelector("#ae-conf").value),
+                  tags: modalBody.querySelector("#ae-tags").value.split(",").map((t) => t.trim()).filter(Boolean),
+                });
+                ctx.closeModal();
+                ctx.toast("Asset business context updated (FR-009).");
+                renderAssets(root, ctx);
+              } catch (err) {
+                ctx.toast(err.message, true);
+              }
+            });
+          });
         });
       });
     }
@@ -736,6 +882,86 @@ window.AntiQViews = (() => {
     drawRows();
     root.querySelector("#asset-search").addEventListener("input", drawRows);
     root.querySelector("#asset-exp-filter").addEventListener("change", drawRows);
+    root.querySelector("#asset-risk-filter").addEventListener("change", drawRows);
+
+    root.querySelector("#import-csv-btn").addEventListener("click", () => {
+      ctx.openModal("Import Authorized Assets from CSV (FR-005 / API-033)", `
+        <p class="muted mb-2">Upload a CSV file with columns <code>target,port,owner,exposure,criticality</code> (formula prefixes rejected). Every row is validated against the selected Approved Scope Authorization.</p>
+        <form id="csv-import-form" class="form-stack">
+          <div class="field">
+            <label>Approved Scope Authorization</label>
+            <select id="csv-scope" required>
+              ${approvedScopes.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("") || `<option value="">No approved scopes</option>`}
+            </select>
+          </div>
+          <div class="field">
+            <label>CSV File</label>
+            <input id="csv-file" type="file" accept=".csv,text/csv" required />
+          </div>
+          <button type="submit" class="btn btn-primary">Import Assets</button>
+        </form>
+        <div id="csv-import-out" class="mt-2"></div>
+      `, (modalBody) => {
+        modalBody.querySelector("#csv-import-form").addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const fileInput = modalBody.querySelector("#csv-file");
+          const scopeId = modalBody.querySelector("#csv-scope").value;
+          if (!fileInput.files || !fileInput.files[0]) return;
+          const fd = new FormData();
+          fd.append("file", fileInput.files[0]);
+          try {
+            const res = await api.postForm(`/assets/import?scope_authorization_id=${encodeURIComponent(scopeId)}`, fd);
+            modalBody.querySelector("#csv-import-out").innerHTML = `<div class="alert alert-success">Accepted ${res.accepted} asset(s); rejected ${(res.rejected || []).length} row(s).</div><pre class="code-box">${esc(JSON.stringify(res, null, 2))}</pre>`;
+            ctx.toast(`Imported ${res.accepted} asset(s) into CBOM.`);
+            renderAssets(root, ctx);
+          } catch (err) {
+            modalBody.querySelector("#csv-import-out").innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+          }
+        });
+      });
+    });
+
+    root.querySelector("#export-cbom-btn").addEventListener("click", async () => {
+      try {
+        ctx.toast("Generating formula-safe CBOM CSV export...");
+        const queued = await api.post("/reports", { type: "cbom_inventory", format: "csv" });
+        const ready = await ctx.pollUntil(
+          () => api.get(`/reports/${queued.id}`),
+          (r) => r.status === "ready" || r.status === "failed",
+        );
+        if (ready.status === "failed") throw new Error("CBOM export failed.");
+        const info = await api.downloadFile(`/reports/${ready.id}/download`, "antiq_cbom_inventory.csv");
+        ctx.toast(`Downloaded ${info.filename} (SHA-256: ${info.sha256.slice(0, 14)}...)`);
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+
+    root.querySelectorAll(".cert-chain-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          const [detail, chain] = await Promise.all([
+            api.get(`/certificates/${b.dataset.id}`),
+            api.get(`/certificates/${b.dataset.id}/chain`),
+          ]);
+          ctx.openModal(`X.509 Certificate & Chain Inspector (API-060 / API-061)`, `
+            <div class="alert alert-info mb-2">
+              <b>Chain Length:</b> ${chain.chain_length} &nbsp;|&nbsp;
+              <b>Key:</b> ${esc(detail.pubkey_algorithm.toUpperCase())}-${esc(detail.pubkey_param)} &nbsp;|&nbsp;
+              <b>Expires in:</b> ${detail.days_until_expiry}d
+            </div>
+            <h4>Validation Notes</h4>
+            <ul class="muted mb-2">${(chain.validation_notes || []).map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
+            <h4>Observed Chain</h4>
+            <pre class="code-box mb-2">${esc(JSON.stringify(chain.chain, null, 2))}</pre>
+            <h4>Certificate Metadata</h4>
+            <pre class="code-box">${esc(JSON.stringify({ subject_dn: detail.subject_dn, issuer_dn: detail.issuer_dn, san: detail.san, sha256_fingerprint: detail.sha256_fingerprint, signature_algorithm_name: detail.signature_algorithm_name }, null, 2))}</pre>
+          `);
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
+    });
 
     root.querySelector("#test-privkey-reject").addEventListener("click", () => {
       root.querySelector("#cert-pem-input").value = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC...\n-----END PRIVATE KEY-----";
@@ -758,9 +984,12 @@ window.AntiQViews = (() => {
   // 5. FINDINGS & TRANSPARENT 8-FACTOR QUANTUM RISK ENGINE (Module C)
   // -------------------------------------------------------------------------
   async function renderFindings(root, ctx) {
-    const data = await api.get("/findings?page_size=100");
+    const [data, supData] = await Promise.all([
+      api.get("/findings?page_size=100"),
+      api.get("/suppressions").catch(() => ({ items: [], total: 0 })),
+    ]);
     root.innerHTML = `
-      <div class="card">
+      <div class="card mb-2">
         <div class="card-header">
           <h3 class="card-title">Prioritized Cryptographic Findings (${data.total})</h3>
           <div class="form-row" style="gap:8px;">
@@ -785,6 +1014,44 @@ window.AntiQViews = (() => {
           <table>
             <thead><tr><th>Score / Risk</th><th>Layer</th><th>Asset</th><th>Finding</th><th>Evidence</th><th>Status</th><th>Inspect</th></tr></thead>
             <tbody id="findings-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Finding Suppressions &amp; Risk Acceptance Rules (FR-044 / API-073)</h3>
+          <span class="badge badge-informational mono">${supData.total || 0} Active</span>
+        </div>
+        <form id="suppression-create-form" class="form-row mb-2">
+          <div class="field" style="max-width:210px;">
+            <label for="sup-rule">Rule ID</label>
+            <input id="sup-rule" placeholder="e.g. Q-AUTH-RSA-2048" required />
+          </div>
+          <div class="field">
+            <label for="sup-reason">Justification (min 10 chars, audit-logged)</label>
+            <input id="sup-reason" minlength="10" placeholder="Compensating mTLS gateway mitigates exposure until Q4 migration" required />
+          </div>
+          <div class="field" style="max-width:120px;">
+            <label for="sup-days">Expires (Days)</label>
+            <input id="sup-days" type="number" min="1" max="365" value="90" />
+          </div>
+          <button type="submit" class="btn btn-secondary btn-sm">Add Suppression</button>
+        </form>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Rule ID</th><th>Scope</th><th>Justification</th><th>Expires</th><th>Action</th></tr></thead>
+            <tbody>
+              ${(supData.items || []).map((s) => `
+                <tr>
+                  <td class="mono"><b>${esc(s.rule_id)}</b></td>
+                  <td class="mono muted">${s.asset_id ? esc(s.asset_id.slice(0, 8)) : "Org-wide"}</td>
+                  <td>${esc(s.reason)}</td>
+                  <td class="mono">${esc((s.expires_at || "").slice(0, 10))}</td>
+                  <td><button class="btn btn-danger btn-xs del-sup-btn" data-id="${esc(s.id)}">Revoke</button></td>
+                </tr>
+              `).join("") || `<tr><td colspan="5" class="muted">No active suppressions.</td></tr>`}
+            </tbody>
           </table>
         </div>
       </div>
@@ -866,6 +1133,35 @@ window.AntiQViews = (() => {
       const r = await api.post("/assessments/run");
       ctx.toast(`Recomputed ${r.recomputed_findings} assessments (model v${r.model_version}).`);
       renderFindings(root, ctx);
+    });
+
+    root.querySelector("#suppression-create-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const days = Math.max(1, Math.min(365, Number(root.querySelector("#sup-days").value) || 90));
+        const expiresAt = new Date(Date.now() + days * 86400 * 1000).toISOString();
+        await api.post("/suppressions", {
+          rule_id: root.querySelector("#sup-rule").value.trim(),
+          reason: root.querySelector("#sup-reason").value.trim(),
+          expires_at: expiresAt,
+        });
+        ctx.toast("Finding suppression created and audit-logged.");
+        renderFindings(root, ctx);
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+
+    root.querySelectorAll(".del-sup-btn").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          await api.del(`/suppressions/${b.dataset.id}`);
+          ctx.toast("Suppression revoked.");
+          renderFindings(root, ctx);
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
     });
   }
 
@@ -1127,12 +1423,13 @@ window.AntiQViews = (() => {
   // 7. PQC MIGRATION BOARD & WAVE ROADMAP (Module F)
   // -------------------------------------------------------------------------
   async function renderMigration(root, ctx) {
-    const [recData, catData] = await Promise.all([
+    const [recData, catData, jobsData] = await Promise.all([
       api.get("/migration/recommendations"),
       api.get("/migration/catalog"),
+      api.get("/scan-jobs").catch(() => ({ items: [] })),
     ]);
 
-    const cols = ["not_started", "planned", "in_progress", "validated", "done"];
+    const cols = ["not_started", "planned", "in_progress", "validated", "done", "blocked"];
     const byCol = Object.fromEntries(cols.map((c) => [c, []]));
     (recData.items || []).forEach((r) => {
       const k = byCol[r.status] ? r.status : "not_started";
@@ -1143,7 +1440,7 @@ window.AntiQViews = (() => {
       <div class="card mb-2">
         <div class="card-header">
           <h3 class="card-title">PQC Migration Kanban Board (${recData.total} Tracked Items • Catalog v${esc(catData.version)})</h3>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn btn-primary btn-sm" id="gen-roadmap-btn">Generate 3-Wave Roadmap</button>
             <button class="btn btn-secondary btn-sm" id="view-catalog-btn">View Rule Catalog</button>
           </div>
@@ -1153,7 +1450,7 @@ window.AntiQViews = (() => {
             <div class="kanban-col">
               <div class="kanban-col-head">
                 <span>${esc(col.replace("_", " "))}</span>
-                <span class="badge badge-cyan">${byCol[col].length}</span>
+                <span class="badge ${col === "blocked" ? "badge-critical" : "badge-cyan"}">${byCol[col].length}</span>
               </div>
               ${byCol[col].map((r) => `
                 <div class="kanban-card">
@@ -1164,11 +1461,13 @@ window.AntiQViews = (() => {
                   <div class="kanban-card-title">${esc(r.title)}</div>
                   <div class="mono muted">${esc(r.asset_hostname || r.asset_ip)}</div>
                   <div class="muted mt-1">Target: <span style="color:var(--cyan)">${esc(r.candidate_replacement)}</span></div>
+                  ${r.owner_label || r.due_date ? `<div class="mono muted mt-1" style="font-size:11px;">${esc(r.owner_label || "Unassigned")}${r.due_date ? ` · Due ${esc(r.due_date.slice(0, 10))}` : ""}</div>` : ""}
                   ${r.incompatibility_note ? `<div class="badge badge-critical mt-1" style="white-space:normal;">${esc(r.incompatibility_note)}</div>` : ""}
-                  <div class="mt-1">
-                    <select class="mig-status-sel" data-id="${esc(r.id)}" style="width:100%;padding:4px 6px;font-size:11.5px;">
-                      ${["not_started", "planned", "in_progress", "validated", "done", "blocked"].map((st) => `<option value="${st}" ${r.status === st ? "selected" : ""}>${st}</option>`).join("")}
+                  <div class="mt-1" style="display:flex;gap:4px;align-items:center;">
+                    <select class="mig-status-sel" data-id="${esc(r.id)}" style="flex:1;padding:4px 6px;font-size:11.5px;">
+                      ${cols.map((st) => `<option value="${st}" ${r.status === st ? "selected" : ""}>${st}</option>`).join("")}
                     </select>
+                    <button type="button" class="btn btn-ghost btn-xs mig-edit-btn" data-id="${esc(r.id)}">Edit</button>
                   </div>
                 </div>
               `).join("")}
@@ -1176,6 +1475,32 @@ window.AntiQViews = (() => {
           `).join("")}
         </div>
       </div>
+
+      ${(jobsData.items || []).length >= 2 ? `
+        <div class="card mb-2">
+          <div class="card-header">
+            <h3 class="card-title">Before / After Cryptographic Posture Comparison (FR-075 / API-093)</h3>
+            <span class="badge badge-teal">Hybrid Adoption Delta</span>
+          </div>
+          <form id="mig-compare-form" class="form-row">
+            <div class="field">
+              <label for="mc-base">Baseline Scan</label>
+              <select id="mc-base">
+                ${(jobsData.items || []).map((j, idx) => `<option value="${esc(j.id)}" ${idx === 1 ? "selected" : ""}>${esc(j.id.slice(0, 8))} · ${esc(j.type.toUpperCase())} (${j.result_count} results)</option>`).join("")}
+              </select>
+            </div>
+            <div class="field">
+              <label for="mc-curr">Current Scan</label>
+              <select id="mc-curr">
+                ${(jobsData.items || []).map((j, idx) => `<option value="${esc(j.id)}" ${idx === 0 ? "selected" : ""}>${esc(j.id.slice(0, 8))} · ${esc(j.type.toUpperCase())} (${j.result_count} results)</option>`).join("")}
+              </select>
+            </div>
+            <button type="submit" class="btn btn-secondary btn-sm">Compare Posture</button>
+          </form>
+          <div id="mig-compare-out" class="mt-2"></div>
+        </div>
+      ` : ""}
+
       <div id="roadmap-output"></div>
     `;
 
@@ -1190,6 +1515,84 @@ window.AntiQViews = (() => {
         }
       });
     });
+
+    root.querySelectorAll(".mig-edit-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const rec = (recData.items || []).find((x) => x.id === btn.dataset.id);
+        if (!rec) return;
+        ctx.openModal(`Edit Migration Task — ${rec.asset_hostname || rec.asset_ip}`, `
+          <form id="mig-edit-form" class="form-stack">
+            <div class="form-row">
+              <div class="field">
+                <label>Owner</label>
+                <input id="me-owner" value="${esc(rec.owner_label || "")}" placeholder="Crypto Engineering" />
+              </div>
+              <div class="field" style="max-width:130px;">
+                <label>Wave (1-5)</label>
+                <input id="me-wave" type="number" min="1" max="5" value="${rec.wave || 1}" />
+              </div>
+              <div class="field" style="max-width:160px;">
+                <label>Due Date</label>
+                <input id="me-due" type="date" value="${esc((rec.due_date || "").slice(0, 10))}" />
+              </div>
+            </div>
+            <div class="field">
+              <label>Status</label>
+              <select id="me-status">
+                ${cols.map((st) => `<option value="${st}" ${rec.status === st ? "selected" : ""}>${st}</option>`).join("")}
+              </select>
+            </div>
+            <div class="field">
+              <label>Comments / Rollout Notes</label>
+              <textarea id="me-comments" rows="3" placeholder="Deployment dependencies, maintenance window, validation notes...">${esc(rec.comments || "")}</textarea>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Migration Task</button>
+          </form>
+        `, (modalBody) => {
+          modalBody.querySelector("#mig-edit-form").addEventListener("submit", async (ev) => {
+            ev.preventDefault();
+            try {
+              const dueRaw = modalBody.querySelector("#me-due").value;
+              await api.patch(`/migration/recommendations/${rec.id}`, {
+                owner_label: modalBody.querySelector("#me-owner").value.trim() || null,
+                wave: Number(modalBody.querySelector("#me-wave").value),
+                due_date: dueRaw ? `${dueRaw}T00:00:00Z` : null,
+                status: modalBody.querySelector("#me-status").value,
+                comments: modalBody.querySelector("#me-comments").value.trim() || null,
+              });
+              ctx.closeModal();
+              ctx.toast("Migration task updated (FR-073).");
+              renderMigration(root, ctx);
+            } catch (err) {
+              ctx.toast(err.message, true);
+            }
+          });
+        });
+      });
+    });
+
+    const compareForm = root.querySelector("#mig-compare-form");
+    if (compareForm) {
+      compareForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const bId = root.querySelector("#mc-base").value;
+        const cId = root.querySelector("#mc-curr").value;
+        const out = root.querySelector("#mig-compare-out");
+        try {
+          const cmp = await api.get(`/migration/compare?baseline_scan_id=${encodeURIComponent(bId)}&current_scan_id=${encodeURIComponent(cId)}`);
+          out.innerHTML = `
+            <div class="alert alert-info mb-1">
+              <b>Hybrid/PQC Delta:</b> ${cmp.delta.hybrid_pqc_kex_delta >= 0 ? "+" : ""}${cmp.delta.hybrid_pqc_kex_delta} endpoint(s) (${cmp.delta.hybrid_ratio_pct_delta >= 0 ? "+" : ""}${cmp.delta.hybrid_ratio_pct_delta}%) ·
+              <b>TLS 1.3 Delta:</b> ${cmp.delta.tls13_delta >= 0 ? "+" : ""}${cmp.delta.tls13_delta} ·
+              <b>Improved:</b> ${(cmp.improvements || []).length} · <b>Regressed:</b> ${(cmp.regressions || []).length}
+            </div>
+            <pre class="code-box">${esc(JSON.stringify(cmp, null, 2))}</pre>
+          `;
+        } catch (err) {
+          out.innerHTML = `<div class="alert alert-danger">${esc(err.message)}</div>`;
+        }
+      });
+    }
 
     root.querySelector("#gen-roadmap-btn").addEventListener("click", async () => {
       const rm = await api.post("/migration/roadmap", { waves: 3 });
@@ -1407,10 +1810,24 @@ window.AntiQViews = (() => {
         </div>
         <div id="chain-verify-out" class="mb-2"></div>
         ${auditData.forbidden ? `<div class="alert alert-warning">Audit logs require <b>org_admin</b> or <b>auditor</b> role (RBAC SEC-006 enforced).</div>` : `
+          <form id="audit-filter-form" class="form-row mb-2">
+            <div class="field">
+              <input id="audit-action-q" placeholder="Filter by action (e.g. auth.login, scan.queued, scope.approve)..." />
+            </div>
+            <div class="field" style="max-width:170px;">
+              <select id="audit-outcome-q">
+                <option value="">All Outcomes</option>
+                <option value="success">success</option>
+                <option value="denied">denied</option>
+                <option value="error">error</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-secondary btn-sm">Filter Logs</button>
+          </form>
           <div class="table-wrap">
             <table>
               <thead><tr><th>ID</th><th>Timestamp (UTC)</th><th>Action</th><th>Outcome</th><th>Source IP</th><th>Entry Hash</th></tr></thead>
-              <tbody>
+              <tbody id="audit-tbody">
                 ${(auditData.items || []).map((a) => `
                   <tr>
                     <td class="mono">#${a.id}</td>
@@ -1481,6 +1898,33 @@ window.AntiQViews = (() => {
         ctx.toast(err.message, true);
       }
     });
+
+    const auditFilterForm = root.querySelector("#audit-filter-form");
+    if (auditFilterForm) {
+      auditFilterForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const act = root.querySelector("#audit-action-q").value.trim();
+        const outc = root.querySelector("#audit-outcome-q").value;
+        const params = new URLSearchParams({ page_size: "40" });
+        if (act) params.set("action", act);
+        if (outc) params.set("outcome", outc);
+        try {
+          const filtered = await api.get(`/audit-logs?${params.toString()}`);
+          root.querySelector("#audit-tbody").innerHTML = (filtered.items || []).map((a) => `
+            <tr>
+              <td class="mono">#${a.id}</td>
+              <td class="mono">${esc(a.occurred_at.replace("T", " ").slice(0, 19))}</td>
+              <td class="mono"><b>${esc(a.action)}</b></td>
+              <td><span class="badge ${a.outcome === "success" ? "badge-emerald" : "badge-critical"}">${esc(a.outcome)}</span></td>
+              <td class="mono">${esc(a.source_ip || "-")}</td>
+              <td class="mono muted">${esc(a.entry_hash)}</td>
+            </tr>
+          `).join("") || `<tr><td colspan="6" class="muted">No audit entries match this filter.</td></tr>`;
+        } catch (err) {
+          ctx.toast(err.message, true);
+        }
+      });
+    }
   }
 
   // -------------------------------------------------------------------------

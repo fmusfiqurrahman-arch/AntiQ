@@ -717,8 +717,8 @@ pre.code-box {
 /* Kanban Board */
 .kanban-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(210px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(6, minmax(195px, 1fr));
+  gap: 11px;
   overflow-x: auto;
 }
 .kanban-col {

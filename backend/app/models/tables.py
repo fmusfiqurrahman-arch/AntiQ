@@ -497,3 +497,38 @@ class BenchmarkJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
+
+class IdempotencyRecord(Base):
+    """Idempotency-Key deduplication store for POST scan-jobs & reports (SRS Section 19.1)."""
+    __tablename__ = "idempotency_records"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    organization_id: Mapped[str] = mapped_column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    endpoint: Mapped[str] = mapped_column(String(80), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False, default=202)
+    response_body: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "endpoint", "idempotency_key", name="uq_idempotency_key"),
+    )
+
+
+class AlertAcknowledgement(Base):
+    """Alert acknowledge/assign state for SOC Alerts Panel (FR-094)."""
+    __tablename__ = "alert_acknowledgements"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    organization_id: Mapped[str] = mapped_column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    alert_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    acknowledged_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    assigned_to: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    acknowledged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "alert_key", name="uq_alert_ack"),
+    )
+
+

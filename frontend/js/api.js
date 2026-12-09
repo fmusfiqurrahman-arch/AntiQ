@@ -104,6 +104,7 @@ window.AntiQApi = (() => {
     tryRefresh,
     get: (p) => request(p, { method: "GET" }),
     post: (p, body) => request(p, { method: "POST", body: body !== undefined ? JSON.stringify(body) : undefined }),
+    postForm: (p, formData) => request(p, { method: "POST", body: formData }),
     patch: (p, body) => request(p, { method: "PATCH", body: JSON.stringify(body) }),
     del: (p) => request(p, { method: "DELETE" }),
     downloadFile,

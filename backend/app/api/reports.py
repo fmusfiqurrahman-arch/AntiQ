@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,6 +15,7 @@ from app.core.config import get_settings
 from app.core.database import SessionLocal, get_db
 from app.core.job_queue import job_queue
 from app.core.logging_utils import logger
+from app.core.rate_limit import rate_limiter
 from app.core.rbac import CurrentUser, require_permission
 from app.domain.report_generator import (
     REPORT_TYPES,
@@ -27,6 +28,7 @@ from app.models.tables import (
     AuditLog,
     BenchmarkResult,
     CryptoFinding,
+    IdempotencyRecord,
     MigrationRecommendation,
     NetworkAsset,
     Organization,
@@ -191,6 +193,7 @@ def _generate_report_background(*, report_id: str, organization_id: str, report_
 @router.post("/reports", status_code=202)
 def create_report(
     body: CreateReportRequest,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     user: CurrentUser = Depends(require_permission("report:executive")),
     db: Session = Depends(get_db),
 ):
@@ -198,6 +201,27 @@ def create_report(
         raise HTTPException(status_code=422, detail=f"Invalid report type. Allowed: {sorted(REPORT_TYPES)}")
     if body.type != "executive" and not user.has_permission("report:create"):
         raise HTTPException(status_code=403, detail="Viewer role may only generate executive reports (API-110)")
+
+    # Section 19.1: Honor Idempotency-Key
+    if idempotency_key:
+        prev = db.execute(
+            select(IdempotencyRecord).where(
+                IdempotencyRecord.organization_id == user.organization_id,
+                IdempotencyRecord.endpoint == "POST /reports",
+                IdempotencyRecord.idempotency_key == idempotency_key[:128],
+            )
+        ).scalar_one_or_none()
+        if prev:
+            return prev.response_body
+
+    # SEC-009: Report generation rate limit (20/hour/org)
+    ok_rl, retry_after = rate_limiter.check(f"report_gen:{user.organization_id}", limit=20, window_seconds=3600)
+    if not ok_rl:
+        raise HTTPException(
+            status_code=429,
+            detail="Report generation rate limit (20/hour/org) exceeded (SEC-009).",
+            headers={"Retry-After": str(retry_after)},
+        )
 
     rep = Report(
         organization_id=user.organization_id,
@@ -215,6 +239,17 @@ def create_report(
         object_type="report", object_id=rep.id, source_ip=user.source_ip,
         details={"type": body.type, "format": body.format},
     )
+    payload = {"id": rep.id, "type": rep.type, "format": rep.format, "status": "queued"}
+    if idempotency_key:
+        db.add(
+            IdempotencyRecord(
+                organization_id=user.organization_id,
+                endpoint="POST /reports",
+                idempotency_key=idempotency_key[:128],
+                status_code=202,
+                response_body=payload,
+            )
+        )
     db.commit()
 
     job_queue.submit(
@@ -226,7 +261,7 @@ def create_report(
         report_type=body.type,
         report_format=body.format,
     )
-    return {"id": rep.id, "type": rep.type, "format": rep.format, "status": "queued"}
+    return payload
 
 
 @router.get("/reports/{report_id}")

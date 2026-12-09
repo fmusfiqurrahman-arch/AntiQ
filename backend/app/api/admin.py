@@ -111,6 +111,23 @@ def create_user(
     return _user_dto(new_u)
 
 
+@router.get("/users/{user_id}")
+def get_user_by_id(
+    user_id: str,
+    user: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """API-012: Get single user (org_admin or self, strictly tenant-scoped)."""
+    target = db.execute(
+        select(User).where(User.id == user_id, User.organization_id == user.organization_id)
+    ).scalar_one_or_none()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.id != user.id and not user.has_permission("user:read"):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return _user_dto(target)
+
+
 @router.patch("/users/{user_id}")
 def patch_user(
     user_id: str,
@@ -167,6 +184,78 @@ def get_roles(user: CurrentUser = Depends(require_permission("rbac:read"))):
         ],
         "permissions": ALL_PERMISSIONS,
     }
+
+
+@router.get("/permissions")
+def get_permissions(user: CurrentUser = Depends(require_permission("rbac:read"))):
+    """API-014: Dedicated RBAC permissions catalog endpoint."""
+    return {"items": [{"code": p} for p in ALL_PERMISSIONS], "total": len(ALL_PERMISSIONS)}
+
+
+class CreateOrgRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=200)
+    industry: Optional[str] = Field(default=None, max_length=50)
+    admin_email: str = Field(..., min_length=5, max_length=254, pattern=EMAIL_PATTERN)
+    admin_password: Optional[str] = Field(default=None, min_length=12, max_length=128)
+
+
+@router.get("/organizations")
+def list_organizations(
+    user: CurrentUser = Depends(require_permission("org:manage")),
+    db: Session = Depends(get_db),
+):
+    """API-022: Platform Admin list all tenant organizations."""
+    orgs = db.execute(select(Organization).order_by(Organization.created_at.desc())).scalars().all()
+    return {
+        "items": [
+            {
+                "id": o.id,
+                "name": o.name,
+                "industry": o.industry,
+                "status": o.status,
+                "default_confidentiality_years": o.default_confidentiality_years,
+                "created_at": o.created_at.isoformat() if o.created_at else None,
+            }
+            for o in orgs
+        ],
+        "total": len(orgs),
+    }
+
+
+@router.post("/organizations", status_code=201)
+def create_organization(
+    body: CreateOrgRequest,
+    user: CurrentUser = Depends(require_permission("org:manage")),
+    db: Session = Depends(get_db),
+):
+    """API-022: Platform Admin create new tenant organization + bootstrap org_admin."""
+    existing = db.execute(select(Organization).where(Organization.name == body.name)).scalar_one_or_none()
+    if existing:
+        raise HTTPException(status_code=409, detail="Organization name already exists")
+    existing_email = db.execute(select(User).where(User.email == body.admin_email.lower())).scalar_one_or_none()
+    if existing_email:
+        raise HTTPException(status_code=409, detail="Admin email already registered")
+
+    org = Organization(name=body.name, industry=body.industry, status="active")
+    db.add(org)
+    db.flush()
+    temp_pw = body.admin_password or f"AntiQ-{secrets.token_urlsafe(12)}!"
+    adm = User(
+        organization_id=org.id,
+        email=body.admin_email.lower(),
+        display_name=f"{body.name} Admin",
+        password_hash=hash_password(temp_pw),
+        roles_json=["org_admin"],
+    )
+    db.add(adm)
+    db.flush()
+    record_audit(
+        db, action="organization.create", organization_id=org.id, actor_user_id=user.id,
+        object_type="organization", object_id=org.id, source_ip=user.source_ip,
+        details={"name": org.name, "admin_email": adm.email},
+    )
+    db.commit()
+    return {"id": org.id, "name": org.name, "industry": org.industry, "status": org.status, "admin_user_id": adm.id}
 
 
 @router.get("/organization")

@@ -76,3 +76,97 @@ def test_async_benchmark_job_returns_202_queued_and_completes(client):
         time.sleep(0.2)
     assert final is not None and final["status"] == "completed"
     assert len(final["records"]) == 3
+
+
+def test_srs_admin_and_rbac_endpoints(client):
+    """Verify API-012 (GET /users/{id}), API-014 (GET /permissions), API-022 (platform_admin /organizations)."""
+    ah = auth_headers(client, "admin@antiq.local", "AntiQ-Admin-2026!")
+
+    users = client.get("/api/v1/users", headers=ah).json()["items"]
+    u0 = users[0]
+    r_single = client.get(f"/api/v1/users/{u0['id']}", headers=ah)
+    assert r_single.status_code == 200
+    assert r_single.json()["email"] == u0["email"]
+
+    r_perms = client.get("/api/v1/permissions", headers=ah)
+    assert r_perms.status_code == 200
+    perm_codes = [p["code"] for p in r_perms.json()["items"]]
+    assert "scan:create" in perm_codes
+    assert "org:manage" in perm_codes
+
+    # org_admin (not platform_admin) must be forbidden from multi-tenant /organizations
+    r_orgs_denied = client.get("/api/v1/organizations", headers=ah)
+    assert r_orgs_denied.status_code == 403
+
+
+def test_srs_certificates_detail_chain_and_migration_compare(client):
+    """Verify API-060, API-061, API-052, API-093, FR-094 alert ack, and Idempotency-Key deduplication."""
+    ah = auth_headers(client, "admin@antiq.local", "AntiQ-Admin-2026!")
+    eh = auth_headers(client, "engineer@antiq.local", "AntiQ-Engineer-2026!")
+
+    certs = client.get("/api/v1/certificates", headers=ah).json()["items"]
+    assert len(certs) >= 1
+    cid = certs[0]["id"]
+    r_det = client.get(f"/api/v1/certificates/{cid}", headers=ah)
+    assert r_det.status_code == 200
+    assert "pem" in r_det.json()
+
+    r_chain = client.get(f"/api/v1/certificates/{cid}/chain", headers=ah)
+    assert r_chain.status_code == 200
+    assert r_chain.json()["chain_length"] >= 1
+    assert len(r_chain.json()["validation_notes"]) >= 1
+
+    # Completed scan job cancel returns 409 (API-052)
+    jobs = client.get("/api/v1/scan-jobs", headers=ah).json()["items"]
+    jid = jobs[0]["id"]
+    r_cancel = client.post(f"/api/v1/scan-jobs/{jid}/cancel", headers=eh)
+    assert r_cancel.status_code == 409
+
+    # Migration before/after posture comparison (API-093)
+    r_cmp = client.get(
+        f"/api/v1/migration/compare?baseline_scan_id={jid}&current_scan_id={jid}",
+        headers=ah,
+    )
+    assert r_cmp.status_code == 200
+    assert "delta" in r_cmp.json()
+    assert "hybrid_pqc_kex_delta" in r_cmp.json()["delta"]
+    assert "improvements" in r_cmp.json()
+
+    # Dashboard alert acknowledgement (FR-094)
+    ov = client.get("/api/v1/dashboard/overview", headers=ah).json()
+    assert len(ov["alerts"]) >= 1
+    ak = ov["alerts"][0]["alert_key"]
+    r_ack = client.post("/api/v1/dashboard/alerts/acknowledge", headers=eh, json={"alert_key": ak})
+    assert r_ack.status_code == 200
+    ov2 = client.get("/api/v1/dashboard/overview", headers=ah).json()
+    matched = [a for a in ov2["alerts"] if a["alert_key"] == ak]
+    assert matched and matched[0]["acknowledged"] is True
+
+    # Idempotency-Key deduplication on POST /reports (Section 19.1)
+    idem_headers = {**eh, "Idempotency-Key": "test-idem-report-001"}
+    rep1 = client.post("/api/v1/reports", headers=idem_headers, json={"type": "executive", "format": "csv"})
+    rep2 = client.post("/api/v1/reports", headers=idem_headers, json={"type": "executive", "format": "csv"})
+    assert rep1.status_code == 202 and rep2.status_code == 202
+    assert rep1.json()["id"] == rep2.json()["id"]
+
+
+def test_nmap_xml_parser_accepts_safe_xml_and_rejects_xxe():
+    """Verify FR-002 Nmap XML parser parses open ports and blocks XXE/DOCTYPE payloads."""
+    import pytest
+    from app.domain.tls_scanner import parse_nmap_xml_ports
+
+    safe_xml = """<?xml version="1.0"?>
+    <nmaprun>
+      <host><ports>
+        <port protocol="tcp" portid="443"><state state="open"/><service name="https"/></port>
+        <port protocol="tcp" portid="80"><state state="closed"/><service name="http"/></port>
+        <port protocol="tcp" portid="8443"><state state="open"/><service name="https-alt"/></port>
+      </ports></host>
+    </nmaprun>"""
+    ports = parse_nmap_xml_ports(safe_xml)
+    assert ports == [443, 8443]
+
+    xxe_xml = """<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><nmaprun>&xxe;</nmaprun>"""
+    with pytest.raises(ValueError):
+        parse_nmap_xml_ports(xxe_xml)
+

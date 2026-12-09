@@ -115,7 +115,8 @@ def auth_mode():
 @router.post("/login")
 def login(body: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     ip = request.client.host if request.client else "127.0.0.1"
-    allowed, retry_after = rate_limiter.check(f"login:{ip}", limit=20, window_seconds=60)
+    login_limit = 5 if get_settings().is_production else 20
+    allowed, retry_after = rate_limiter.check(f"login:{ip}", limit=login_limit, window_seconds=60)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

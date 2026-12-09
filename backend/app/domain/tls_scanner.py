@@ -22,10 +22,13 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
+import shutil
 import socket
 import ssl
 import struct
+import subprocess
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -102,7 +105,11 @@ def _ext(ext_type: int, data: bytes) -> bytes:
     return struct.pack("!HH", ext_type, len(data)) + data
 
 
-def _build_client_hello(sni: Optional[str], profile: str = "P1") -> Tuple[bytes, List[str]]:
+def _build_client_hello(
+    sni: Optional[str],
+    profile: str = "P1",
+    cipher_suites_override: Optional[List[int]] = None,
+) -> Tuple[bytes, List[str]]:
     """Build a standards-compliant TLS 1.3 ClientHello record.
 
     - P1: classical-only groups [x25519, secp256r1, secp384r1]
@@ -111,7 +118,7 @@ def _build_client_hello(sni: Optional[str], profile: str = "P1") -> Tuple[bytes,
     client_random = secrets.token_bytes(32)
     session_id = secrets.token_bytes(32)
 
-    cipher_suites = [
+    cipher_suites = cipher_suites_override or [
         0x1302,  # TLS_AES_256_GCM_SHA384
         0x1301,  # TLS_AES_128_GCM_SHA256
         0x1303,  # TLS_CHACHA20_POLY1305_SHA256
@@ -282,9 +289,12 @@ def run_raw_tls_probe(
     profile: str = "P2",
     connect_timeout: float = 5.0,
     handshake_timeout: float = 10.0,
+    cipher_suites_override: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
     """Send raw TLS ClientHello (P1 or P2) directly to pinned IP and parse wire ServerHello."""
-    ch_record, offered_groups = _build_client_hello(sni=sni, profile=profile)
+    ch_record, offered_groups = _build_client_hello(
+        sni=sni, profile=profile, cipher_suites_override=cipher_suites_override
+    )
     start = time.perf_counter()
     sock = None
     try:
@@ -569,6 +579,19 @@ def scan_tls_endpoint(
 
     supported_versions, cert_info, ssl_ver, ssl_cipher = _probe_tls_version_support(ip, port, hostname, timeout=ct)
 
+    # FR-021: Enumerate supported TLS 1.3 cipher suites cleanly via single-suite ClientHello probes
+    supported_suites: List[str] = []
+    if (p1_res and p1_res.get("outcome") == "success") or (p2_res and p2_res.get("outcome") == "success"):
+        for cid in (0x1302, 0x1301, 0x1303):
+            sr_c = run_raw_tls_probe(
+                ip, port, hostname, profile="P1", connect_timeout=min(ct, 3.0),
+                handshake_timeout=min(ht, 4.0), cipher_suites_override=[cid],
+            )
+            if sr_c.get("outcome") == "success" and sr_c.get("cipher_suite"):
+                supported_suites.append(sr_c["cipher_suite"])
+    if ssl_cipher and ssl_cipher not in supported_suites:
+        supported_suites.append(ssl_cipher)
+
     # Determine hybrid support status strictly per FR-024
     hybrid_status = "Not-Determined"
     primary = p2_res if (p2_res and p2_res.get("outcome") == "success") else p1_res
@@ -623,6 +646,7 @@ def scan_tls_endpoint(
         "key_exchange_class": kex_class,
         "hybrid_status": hybrid_status,
         "supported_versions": supported_versions,
+        "supported_suites": supported_suites,
         "certificate": cert_info,
         "library_version": lib_ver,
         "observed_at": observed_at,
@@ -883,8 +907,36 @@ def derive_findings_from_certificate(cert: Dict[str, Any], extra_evidence: Optio
     return findings
 
 
+def parse_nmap_xml_ports(xml_text: str) -> List[int]:
+    """FR-113: Hardened XML parser for Nmap -oX output (rejects DOCTYPE/ENTITY to block XXE)."""
+    upper = xml_text.upper()
+    if "<!ENTITY" in upper or "<!DOCTYPE" in upper:
+        raise ValueError("Rejected XML containing DOCTYPE or ENTITY declarations (SEC-007/FR-113).")
+    root = ET.fromstring(xml_text)
+    open_ports: List[int] = []
+    for port_el in root.findall(".//port"):
+        state = port_el.find("state")
+        if state is not None and state.attrib.get("state") == "open":
+            pid = port_el.attrib.get("portid", "")
+            if pid.isdigit():
+                open_ports.append(int(pid))
+    return sorted(set(open_ports))
+
+
 def discover_tcp_ports(ip: str, ports: List[int], timeout: float = 1.5) -> List[int]:
-    """Pure-Python TCP connect discovery (FR-003, safe in Docker/Windows without raw sockets)."""
+    """FR-003 / FR-113 / SEC-014: TCP connect discovery using fixed-binary Nmap subprocess if installed,
+    with safe pure-Python TCP connect fallback when Nmap is unavailable (e.g. Windows dev)."""
+    nmap_bin = shutil.which("nmap")
+    if nmap_bin and ports:
+        port_arg = ",".join(str(int(p)) for p in ports if 1 <= int(p) <= 65535)
+        cmd = [nmap_bin, "-sT", "-Pn", "-n", "--max-rate", "50", "-p", port_arg, "-oX", "-", ip]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20, shell=False, check=False)
+            if proc.returncode == 0 and proc.stdout:
+                return parse_nmap_xml_ports(proc.stdout)
+        except Exception:
+            pass
+
     open_ports: List[int] = []
     family = socket.AF_INET6 if ":" in ip else socket.AF_INET
     for port in ports:

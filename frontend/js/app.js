@@ -19,6 +19,7 @@
   const sidebarDrawer = document.getElementById("sidebar-drawer");
   const sidebarBackdrop = document.getElementById("sidebar-backdrop");
   const mobileMenuBtn = document.getElementById("mobile-menu-btn");
+  const mobileDrawerClose = document.getElementById("mobile-drawer-close");
 
   function toast(msg, isError = false) {
     const el = document.createElement("div");
@@ -61,6 +62,9 @@
   }
   if (sidebarBackdrop) {
     sidebarBackdrop.addEventListener("click", () => setDrawerOpen(false));
+  }
+  if (mobileDrawerClose) {
+    mobileDrawerClose.addEventListener("click", () => setDrawerOpen(false));
   }
 
   function updateClock() {

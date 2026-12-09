@@ -16,6 +16,9 @@ from app.api import admin, assets, auth, benchmarks, dashboard, findings, migrat
 from app.core.config import PROJECT_ROOT, get_settings
 from app.core.database import SessionLocal, init_db
 from app.core.logging_utils import logger
+from app.core.rate_limit import rate_limiter
+from app.core.security import decode_jwt
+from app.domain.pqc_lab import get_pqc_provider
 from app.services.seed import seed_initial_data
 
 
@@ -32,6 +35,13 @@ async def lifespan(_app: FastAPI):
             db.close()
     else:
         logger.info("Production mode active: demo seeding disabled (ANTIQ_DEMO_MODE=false)")
+
+    # FR-058: Startup PQC algorithm self-test (fail-closed on mismatch)
+    kat = get_pqc_provider().self_test()
+    if not kat.get("passed"):
+        logger.error("PQC startup self-test FAILED: %s", kat)
+        raise RuntimeError("PQC Lab startup KAT self-test failed (FR-058)")
+    logger.info("PQC startup self-test passed in %s ms", kat.get("elapsed_ms"))
     yield
 
 
@@ -60,11 +70,50 @@ app.add_middleware(
 )
 
 
-# Security Headers & Correlation Request-ID Middleware (SEC-008, NFR-016)
+# Security Headers, Production OpenAPI Auth Gate (FR-111), General Rate Limit (SEC-009) & Request-ID
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
     req_id = str(uuid.uuid4())
     request.state.request_id = req_id
+    path = request.url.path
+
+    # FR-111: Require valid Bearer JWT for OpenAPI/docs in production
+    if settings.is_production and path in ("/api/v1/openapi.json", "/api/v1/docs", "/api/v1/redoc"):
+        auth_hdr = request.headers.get("authorization", "")
+        token = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+        try:
+            if not token:
+                raise ValueError("missing token")
+            decode_jwt(token, expected_type="access")
+        except Exception:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "type": "https://antiq.local/errors/http-401",
+                    "title": "Authentication required",
+                    "status": 401,
+                    "detail": "OpenAPI documentation requires authentication in production (FR-111).",
+                    "request_id": req_id,
+                },
+            )
+
+    # SEC-009: General API rate limit (120/min per client/user) excluding health & static assets
+    if path.startswith("/api/v1/") and not path.startswith("/api/v1/health/") and path != "/api/v1/auth/login":
+        client_ip = request.client.host if request.client else "127.0.0.1"
+        ok_rl, retry_after = rate_limiter.check(f"api_general:{client_ip}", limit=120, window_seconds=60)
+        if not ok_rl:
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "type": "https://antiq.local/errors/http-429",
+                    "title": "Rate limit exceeded",
+                    "status": 429,
+                    "detail": "General API rate limit (120/min) exceeded (SEC-009).",
+                    "request_id": req_id,
+                },
+                headers={"Retry-After": str(retry_after), "X-Request-ID": req_id},
+            )
+
     response = await call_next(request)
     response.headers["X-Request-ID"] = req_id
     response.headers["X-Content-Type-Options"] = "nosniff"
