@@ -49,40 +49,84 @@ window.AntiQViews = (() => {
     const mp = data.migration_progress;
     const totalMig = Object.values(mp).reduce((a, b) => a + b, 0) || 1;
     const doneMig = (mp.done || 0) + (mp.validated || 0);
+    const migPct = Math.round((doneMig / totalMig) * 100);
+
+    function sevDotHtml(sev) {
+      const s = (sev || "informational").toLowerCase();
+      const label = s === "informational" ? "Info" : s.charAt(0).toUpperCase() + s.slice(1);
+      return `<span class="sev-pill sev-${esc(s)}"><span class="sev-dot"></span>${esc(label)}</span>`;
+    }
 
     root.innerHTML = `
       <div class="grid grid-4 mb-2">
         <div class="kpi-card">
-          <div class="kpi-label">Active CBOM Assets</div>
-          <div class="kpi-value" style="color:var(--cyan)">${c.total_assets}</div>
+          <div class="kpi-top">
+            <svg class="kpi-icon" style="color:var(--cyan)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 2l8.5 4.9v9.8L12 21.6l-8.5-4.9V6.9L12 2z"/><path d="M12 21.6V12M20.5 6.9L12 12 3.5 6.9"/></svg>
+            <span class="kpi-label">Active CBOM Assets</span>
+          </div>
+          <div class="kpi-middle">
+            <div class="kpi-value-group">
+              <div class="kpi-value">${c.total_assets}</div>
+              <span class="kpi-delta">${c.hybrid_ready_assets} PQC</span>
+            </div>
+            ${charts.sparklineSvg([27, 25, 24, 25, 20, 21, 16, 17, 11, 7], "#36B8C8", "assets")}
+          </div>
           <div class="kpi-sub">${c.hybrid_ready_assets} hybrid/PQC KEX observed · ${c.certificates} certs</div>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Open Critical / High</div>
-          <div class="kpi-value" style="color:var(--red)">${c.open_critical} <span style="font-size:18px;color:var(--amber)">/ ${c.open_high}</span></div>
+
+        <div class="kpi-card kpi-critical">
+          <div class="kpi-top">
+            <svg class="kpi-icon" style="color:var(--red)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+            <span class="kpi-label">Open Critical / High</span>
+          </div>
+          <div class="kpi-middle">
+            <div class="kpi-value-group">
+              <div class="kpi-value" style="color:var(--red)">${c.open_critical} <span style="font-size:20px;color:var(--amber);">/ ${c.open_high}</span></div>
+            </div>
+            ${charts.sparklineSvg([26, 25, 22, 24, 18, 20, 14, 17, 10, 8], "#E05260", "crit")}
+          </div>
           <div class="kpi-sub">${c.open_findings} total open cryptographic findings</div>
         </div>
+
         <div class="kpi-card">
-          <div class="kpi-label">Approved Scopes</div>
-          <div class="kpi-value" style="color:var(--teal)">${c.active_scopes}</div>
+          <div class="kpi-top">
+            <svg class="kpi-icon" style="color:var(--teal)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 2L4 6v6c0 5.25 3.4 9.75 8 11 4.6-1.25 8-5.75 8-11V6l-8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+            <span class="kpi-label">Approved Scopes</span>
+          </div>
+          <div class="kpi-middle">
+            <div class="kpi-value-group">
+              <div class="kpi-value">${c.active_scopes}</div>
+            </div>
+            ${charts.sparklineSvg([27, 26, 25, 22, 23, 19, 16, 18, 12, 7], "#28B99A", "scopes")}
+          </div>
           <div class="kpi-sub">Defense-in-depth scope enforcement active</div>
         </div>
+
         <div class="kpi-card">
-          <div class="kpi-label">Migration Progress</div>
-          <div class="kpi-value" style="color:var(--text-0)">${Math.round((doneMig / totalMig) * 100)}%</div>
+          <div class="kpi-top">
+            <svg class="kpi-icon" style="color:var(--cyan)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9" stroke-dasharray="40 16"/><path d="M12 7v5l3 2"/></svg>
+            <span class="kpi-label">Migration Progress</span>
+          </div>
+          <div class="kpi-middle" style="align-items:center;">
+            <div class="kpi-value" style="color:var(--cyan)">${migPct}%</div>
+            <div class="kpi-inline-bar"><div class="kpi-inline-fill" style="width:${Math.max(4, migPct)}%"></div></div>
+          </div>
           <div class="kpi-sub">${mp.in_progress} in progress · ${mp.blocked} blocked · ${mp.done} done</div>
         </div>
       </div>
 
-      <div class="grid grid-2 mb-2">
+      <div class="grid grid-readiness mb-2">
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Quantum Readiness Score (SRS 14.3.3)</h3>
-            <span class="badge badge-cyan">Coverage ${r.coverage_percent}%</span>
+            <div class="card-title-wrap">
+              <svg class="card-icon" style="color:var(--cyan)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 2L4 6v6c0 5.25 3.4 9.75 8 11 4.6-1.25 8-5.75 8-11V6l-8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+              <h3 class="card-title">Quantum Readiness Score (SRS 14.3.3)</h3>
+            </div>
+            <span class="badge badge-teal"><span class="status-dot" style="width:6px;height:6px;"></span> Coverage ${r.coverage_percent}%</span>
           </div>
-          <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;">
+          <div style="display:flex;gap:22px;align-items:center;flex-wrap:wrap;">
             ${charts.readinessGauge(r.readiness_score, r.coverage_percent)}
-            <div style="flex:1;min-width:220px;">
+            <div style="flex:1;min-width:230px;">
               ${charts.horizontalBars([
                 { label: "Hybrid/PQC Key Exchange (50% wt)", value: r.components.hybrid_kex_weighted_pct, decimals: 1 },
                 { label: "Auth Migration Plan Recorded (20% wt)", value: r.components.auth_plan_weighted_pct, decimals: 1 },
@@ -91,19 +135,51 @@ window.AntiQViews = (() => {
               ], "%")}
             </div>
           </div>
-          <div class="alert alert-info mt-2">${esc(r.disclaimer)} AntiQ never emits an asset-level "quantum-safe" verdict (FR-029).</div>
+          <div class="info-strip">
+            <div class="info-strip-left">
+              <svg width="15" height="15" style="color:var(--cyan);flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+              <span>${esc(r.disclaimer)} AntiQ never emits an asset-level "quantum-safe" verdict (FR-029).</span>
+            </div>
+          </div>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Open Findings Risk Distribution</h3>
-            <button class="btn btn-secondary btn-xs" data-goto="findings">Inspect Findings &rarr;</button>
+            <div class="card-title-wrap">
+              <svg class="card-icon" style="color:var(--teal)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 20h16"/><rect x="6" y="11" width="3" height="6"/><rect x="11" y="7" width="3" height="10"/><rect x="16" y="4" width="3" height="13"/></svg>
+              <h3 class="card-title">Open Findings Risk Distribution</h3>
+            </div>
+            <button class="btn btn-secondary btn-xs" data-goto="findings">View Details &rarr;</button>
           </div>
-          ${charts.riskDistributionBars(data.risk_distribution)}
-          <div class="mt-2" style="display:flex;gap:10px;flex-wrap:wrap;">
-            <span class="badge badge-cyan">Key Exchange: ${data.layer_distribution.key_exchange}</span>
-            <span class="badge badge-medium">Authentication: ${data.layer_distribution.authentication}</span>
-            <span class="badge badge-critical">Classical Weakness: ${data.layer_distribution.classical_weakness}</span>
+          ${charts.riskDonutChart(data.risk_distribution)}
+          <div class="layer-tiles">
+            <div class="layer-tile">
+              <div class="layer-tile-icon" style="background:var(--red-dim);color:var(--red);">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+              </div>
+              <div>
+                <div class="layer-tile-label">Key Exchange</div>
+                <div class="layer-tile-val">${data.layer_distribution.key_exchange}</div>
+              </div>
+            </div>
+            <div class="layer-tile">
+              <div class="layer-tile-icon" style="background:var(--amber-dim);color:var(--amber);">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6M15.5 7.5l3 3"/></svg>
+              </div>
+              <div>
+                <div class="layer-tile-label">Authentication</div>
+                <div class="layer-tile-val">${data.layer_distribution.authentication}</div>
+              </div>
+            </div>
+            <div class="layer-tile">
+              <div class="layer-tile-icon" style="background:var(--cyan-dim);color:var(--cyan);">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L4 6v6c0 5.25 3.4 9.75 8 11 4.6-1.25 8-5.75 8-11V6l-8-4z"/><path d="M12 8v4M12 16h.01"/></svg>
+              </div>
+              <div>
+                <div class="layer-tile-label">Classical Weakness</div>
+                <div class="layer-tile-val">${data.layer_distribution.classical_weakness}</div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -111,18 +187,21 @@ window.AntiQViews = (() => {
       <div class="grid grid-2-1">
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Security Alerts &amp; Expiring Certificates (FR-094)</h3>
-            <button class="btn btn-primary btn-xs" data-goto="scanner">Run Live TLS Scan</button>
+            <div class="card-title-wrap">
+              <svg class="card-icon" style="color:var(--cyan)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
+              <h3 class="card-title">Security Alerts &amp; Expiring Certificates (FR-094)</h3>
+            </div>
+            <button class="btn btn-primary btn-xs" data-goto="scanner">Run Live TLS Scan &rarr;</button>
           </div>
-          <div class="table-wrap">
+          <div class="table-wrap table-clean">
             <table>
               <thead><tr><th>Severity</th><th>Category</th><th>Alert</th><th>Target</th></tr></thead>
               <tbody>
-                ${(data.alerts || []).map((a) => `
+                ${(data.alerts || []).slice(0, 6).map((a) => `
                   <tr>
-                    <td>${riskBadge(a.severity)}</td>
-                    <td class="mono">${esc(a.type)}</td>
-                    <td>${esc(a.title)}</td>
+                    <td>${sevDotHtml(a.severity)}</td>
+                    <td class="mono muted">${esc(a.type)}</td>
+                    <td style="color:var(--text-0);">${esc(a.title)}</td>
                     <td class="mono">${esc(a.asset)}</td>
                   </tr>
                 `).join("") || `<tr><td colspan="4" class="muted">No active alerts.</td></tr>`}
@@ -131,24 +210,36 @@ window.AntiQViews = (() => {
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Observed TLS &amp; Key-Exchange Mix</h3></div>
-          ${charts.horizontalBars(
-            Object.entries(data.kex_classes).map(([k, v]) => ({ label: `KEX: ${k}`, value: v, decimals: 0 })),
-            "assets",
-            (it) => (it.label.includes("hybrid") || it.label.includes("pqc") ? "#28B99A" : it.label.includes("classical") ? "#E9A23B" : "#64748B")
-          )}
-          <div class="mt-2">
-            <div class="muted mb-1">Protocol Versions Observed</div>
-            ${Object.entries(data.protocol_versions).map(([ver, cnt]) => `<span class="badge badge-cyan mono" style="margin:2px;">${esc(ver)}: ${cnt}</span>`).join("")}
-          </div>
-          <div class="mt-2">
-            <div class="muted mb-1">Recent Scan Jobs</div>
-            ${(data.recent_scans || []).slice(0, 4).map((s) => `
-              <div class="mono" style="padding:4px 0;border-bottom:1px solid var(--border);">
-                ${esc(s.type.toUpperCase())} • ${esc(s.status)} • ${s.targets_count} targets
+        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;">
+          <div>
+            <div class="card-header">
+              <div class="card-title-wrap">
+                <svg class="card-icon" style="color:var(--cyan)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
+                <h3 class="card-title">Observed TLS &amp; Key-Exchange Mix</h3>
               </div>
-            `).join("")}
+              <span class="badge badge-informational mono">KEX: live</span>
+            </div>
+            ${charts.horizontalBars(
+              Object.entries(data.kex_classes)
+                .filter(([k, v]) => k === "hybrid" || k === "classical" || v > 0)
+                .map(([k, v]) => ({ label: `KEX: ${k}`, value: v, decimals: 0 })),
+              "assets",
+              (it) => (it.label.includes("hybrid") || it.label.includes("pqc") ? "#28B99A" : it.label.includes("classical") ? "#36B8C8" : "#94A3B8")
+            )}
+            <div class="mt-2">
+              <div class="muted mb-1">Protocol Versions Observed</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                ${Object.entries(data.protocol_versions).map(([ver, cnt]) => `<span class="badge badge-cyan mono">${esc(ver)}: ${cnt}</span>`).join("")}
+              </div>
+            </div>
+          </div>
+
+          <div class="info-strip">
+            <div class="info-strip-left">
+              <svg width="14" height="14" style="color:var(--cyan);flex-shrink:0;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+              <span>Hybrid key exchange is recommended for PQC readiness.</span>
+            </div>
+            <button class="btn-link" data-goto="migration" style="white-space:nowrap;">View Details &rarr;</button>
           </div>
         </div>
       </div>

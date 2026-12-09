@@ -75,8 +75,14 @@
 
   function enterApp() {
     const u = api.getUser();
-    document.getElementById("current-user-name").textContent = u.display_name;
+    const displayName = u.display_name || u.email || "User";
+    document.getElementById("current-user-name").textContent = displayName;
     document.getElementById("current-user-role").textContent = (u.roles || []).join(", ");
+    const avatarEl = document.getElementById("current-user-initials");
+    if (avatarEl) {
+      const parts = displayName.replace(/\(.*?\)/g, "").trim().split(/\s+/).filter(Boolean);
+      avatarEl.textContent = (parts.slice(0, 2).map((p) => p[0]).join("") || "AQ").toUpperCase();
+    }
     authScreen.classList.add("hidden");
     appShell.classList.remove("hidden");
     api.get("/organization").then((org) => {
