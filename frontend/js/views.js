@@ -55,22 +55,22 @@ window.AntiQViews = (() => {
         <div class="kpi-card">
           <div class="kpi-label">Active CBOM Assets</div>
           <div class="kpi-value" style="color:var(--cyan)">${c.total_assets}</div>
-          <div class="kpi-sub">${c.hybrid_ready_assets} hybrid/PQC KEX observed • ${c.certificates} certs</div>
+          <div class="kpi-sub">${c.hybrid_ready_assets} hybrid/PQC KEX observed · ${c.certificates} certs</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Open Critical / High</div>
-          <div class="kpi-value" style="color:var(--red)">${c.open_critical} <span style="font-size:18px;color:var(--orange)">/ ${c.open_high}</span></div>
+          <div class="kpi-value" style="color:var(--red)">${c.open_critical} <span style="font-size:18px;color:var(--amber)">/ ${c.open_high}</span></div>
           <div class="kpi-sub">${c.open_findings} total open cryptographic findings</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Approved Scopes</div>
-          <div class="kpi-value" style="color:var(--emerald)">${c.active_scopes}</div>
+          <div class="kpi-value" style="color:var(--teal)">${c.active_scopes}</div>
           <div class="kpi-sub">Defense-in-depth scope enforcement active</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Migration Progress</div>
-          <div class="kpi-value" style="color:var(--purple)">${Math.round((doneMig / totalMig) * 100)}%</div>
-          <div class="kpi-sub">${mp.in_progress} in progress • ${mp.blocked} blocked • ${mp.done} done</div>
+          <div class="kpi-value" style="color:var(--text-0)">${Math.round((doneMig / totalMig) * 100)}%</div>
+          <div class="kpi-sub">${mp.in_progress} in progress · ${mp.blocked} blocked · ${mp.done} done</div>
         </div>
       </div>
 
@@ -136,7 +136,7 @@ window.AntiQViews = (() => {
           ${charts.horizontalBars(
             Object.entries(data.kex_classes).map(([k, v]) => ({ label: `KEX: ${k}`, value: v, decimals: 0 })),
             "assets",
-            (it) => (it.label.includes("hybrid") || it.label.includes("pqc") ? "#10b981" : it.label.includes("classical") ? "#f97316" : "#64748b")
+            (it) => (it.label.includes("hybrid") || it.label.includes("pqc") ? "#28B99A" : it.label.includes("classical") ? "#E9A23B" : "#64748B")
           )}
           <div class="mt-2">
             <div class="muted mb-1">Protocol Versions Observed</div>
@@ -579,13 +579,13 @@ window.AntiQViews = (() => {
       });
       root.querySelector("#findings-tbody").innerHTML = rows.map((f) => `
         <tr>
-          <td>${riskBadge(f.assessment?.classification)} <span class="mono"><b>${f.assessment?.score ?? 0}</b></span></td>
-          <td class="mono">${esc(f.layer)}</td>
-          <td class="mono">${esc(f.asset_hostname || f.asset_ip)}:${f.asset_port}</td>
-          <td><b>${esc(f.title)}</b><div class="muted mono">${esc(f.rule_id)} • ${esc(f.verdict_status)}</div></td>
-          <td>${evBadge(f.evidence_type)} <span class="muted">(${esc(f.confidence)})</span></td>
-          <td><span class="badge badge-informational">${esc(f.status)}</span></td>
-          <td><button class="btn btn-primary btn-xs inspect-finding-btn" data-id="${esc(f.id)}">Risk Breakdown</button></td>
+          <td style="white-space:nowrap;">${riskBadge(f.assessment?.classification)} <span class="mono" style="margin-left:4px;color:var(--text-0);">${f.assessment?.score ?? 0}</span></td>
+          <td class="mono" style="white-space:nowrap;">${esc(f.layer)}</td>
+          <td class="mono" style="word-break:break-word;">${esc(f.asset_hostname || f.asset_ip)}:${f.asset_port}</td>
+          <td><div style="color:var(--text-0);font-weight:500;">${esc(f.title)}</div><div class="muted mono">${esc(f.rule_id)} · ${esc(f.verdict_status)}</div></td>
+          <td style="white-space:nowrap;">${evBadge(f.evidence_type)} <span class="muted">(${esc(f.confidence)})</span></td>
+          <td style="white-space:nowrap;"><span class="badge badge-informational">${esc(f.status)}</span></td>
+          <td style="white-space:nowrap;"><button class="btn btn-primary btn-xs inspect-finding-btn" data-id="${esc(f.id)}">Breakdown</button></td>
         </tr>
       `).join("");
 
@@ -666,7 +666,7 @@ window.AntiQViews = (() => {
         <div class="card">
           <div class="card-header">
             <h3 class="card-title">Module E2: Custom Hybrid Key-Establishment Demo</h3>
-            <span class="badge badge-purple">X25519 + ML-KEM-768 + HKDF</span>
+            <span class="badge badge-teal mono">X25519 + ML-KEM-768 + HKDF</span>
           </div>
           <div class="alert alert-warning mb-2">
             <b>Mandatory Notice (FR-063):</b> Custom demonstration — not a standards-compliant TLS implementation and not security-reviewed.
@@ -1033,7 +1033,7 @@ window.AntiQViews = (() => {
             ${charts.horizontalBars(
               latest.records.map((r) => ({ label: `${r.algorithm} (${r.metric})`, value: r.mean, decimals: 3 })),
               latest.records[0]?.unit || "ms",
-              (it) => (it.label.includes("ML-") || it.label.includes("Hybrid") ? "#22d3ee" : "#a855f7")
+              (it) => (it.label.includes("ML-") || it.label.includes("Hybrid") ? "#36B8C8" : "#5B8EC9")
             )}
           </div>
           <div class="card">
@@ -1047,7 +1047,7 @@ window.AntiQViews = (() => {
                   decimals: 0,
                 })),
               "bytes",
-              (it) => (it.label.includes("ML-") || it.label.includes("Hybrid") ? "#f59e0b" : "#10b981")
+              (it) => (it.label.includes("ML-") || it.label.includes("Hybrid") ? "#E9A23B" : "#28B99A")
             )}
             <div class="muted mt-2 mono">Env: ${esc(latest.environment?.cpu_model || "")} • ${esc(latest.environment?.os || "")} • ${esc(latest.environment?.pqc_provider || "")}</div>
           </div>

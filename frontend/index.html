@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AntiQ — Post-Quantum Cryptography Security Platform</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" />
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
 <body>
@@ -11,7 +14,13 @@
   <div id="auth-screen" class="auth-screen">
     <div class="auth-card">
       <div class="auth-brand">
-        <div class="brand-hex">Q</div>
+        <div class="brand-hex" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L4 6v6c0 5.25 3.4 9.75 8 11 4.6-1.25 8-5.75 8-11V6l-8-4z"/>
+            <circle cx="12" cy="11.5" r="3"/>
+            <path d="M14.2 13.7L16 15.5"/>
+          </svg>
+        </div>
         <div>
           <h1>AntiQ</h1>
           <p class="muted">Post-Quantum Cryptography Discovery, Risk &amp; Migration Platform</p>
@@ -46,7 +55,7 @@
       </div>
 
       <div class="auth-footer">
-        <span>In-memory JWT (no localStorage) • Strict CSP • Argon2id • FIPS 203/204</span>
+        <span class="mono">In-memory JWT · Strict CSP · Argon2id · FIPS 203/204</span>
       </div>
     </div>
   </div>
@@ -55,37 +64,73 @@
   <div id="app-shell" class="app-shell hidden">
     <aside class="sidebar">
       <div class="sidebar-header">
-        <div class="brand-hex small">Q</div>
-        <div>
-          <div class="brand-name">AntiQ <span class="badge badge-cyan">v0.9</span></div>
+        <div class="brand-hex small" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L4 6v6c0 5.25 3.4 9.75 8 11 4.6-1.25 8-5.75 8-11V6l-8-4z"/>
+            <circle cx="12" cy="11.5" r="2.8"/>
+            <path d="M14 13.5L15.8 15.3"/>
+          </svg>
+        </div>
+        <div class="brand-meta">
+          <div class="brand-name">AntiQ <span class="badge badge-cyan mono">v0.9</span></div>
           <div class="brand-sub" id="org-name-sidebar">Meridian Financial</div>
         </div>
       </div>
 
-      <nav class="nav-list" id="sidebar-nav">
-        <div class="nav-section">SOC COMMAND</div>
-        <button class="nav-item active" data-view="overview">Overview &amp; Readiness</button>
-        <button class="nav-item" data-view="scanner">Live TLS &amp; PQC Scanner</button>
-        <button class="nav-item" data-view="scopes">Scope Authorizations</button>
+      <nav class="nav-list" id="sidebar-nav" aria-label="Primary Navigation">
+        <div class="nav-section">SOC Command</div>
+        <button class="nav-item active" data-view="overview">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Overview &amp; Readiness</span>
+        </button>
+        <button class="nav-item" data-view="scanner">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
+          <span>Live TLS &amp; PQC Scanner</span>
+        </button>
+        <button class="nav-item" data-view="scopes">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 2L4 6v6c0 5.25 3.4 9.75 8 11 4.6-1.25 8-5.75 8-11V6l-8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+          <span>Scope Authorizations</span>
+        </button>
 
-        <div class="nav-section">CRYPTO INVENTORY &amp; RISK</div>
-        <button class="nav-item" data-view="assets">Asset CBOM &amp; Certs</button>
-        <button class="nav-item" data-view="findings">Findings &amp; Risk Engine</button>
-        <button class="nav-item" data-view="migration">PQC Migration &amp; Roadmap</button>
+        <div class="nav-section">Crypto Inventory &amp; Risk</div>
+        <button class="nav-item" data-view="assets">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/></svg>
+          <span>Asset CBOM &amp; Certs</span>
+        </button>
+        <button class="nav-item" data-view="findings">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+          <span>Findings &amp; Risk Engine</span>
+        </button>
+        <button class="nav-item" data-view="migration">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h16M4 12h10M4 18h6"/><path d="M17 14l3 3-3 3M14 17h6"/></svg>
+          <span>PQC Migration &amp; Roadmap</span>
+        </button>
 
-        <div class="nav-section">PQC &amp; HYBRID LABS</div>
-        <button class="nav-item" data-view="pqc-lab">FIPS 203/204 &amp; Hybrid Lab</button>
-        <button class="nav-item" data-view="benchmarks">Performance Benchmarks</button>
+        <div class="nav-section">PQC &amp; Hybrid Labs</div>
+        <button class="nav-item" data-view="pqc-lab">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 3h6M10 3v6l-5 9a2 2 0 001.7 3h10.6A2 2 0 0019 18l-5-9V3"/><path d="M7.5 15h9"/></svg>
+          <span>FIPS 203/204 &amp; Hybrid Lab</span>
+        </button>
+        <button class="nav-item" data-view="benchmarks">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h16"/><rect x="6" y="11" width="3" height="6"/><rect x="11" y="7" width="3" height="10"/><rect x="16" y="4" width="3" height="13"/></svg>
+          <span>Performance Benchmarks</span>
+        </button>
 
-        <div class="nav-section">GOVERNANCE</div>
-        <button class="nav-item" data-view="reports">Reports &amp; Audit Chain</button>
-        <button class="nav-item" data-view="settings">RBAC, MFA &amp; Settings</button>
+        <div class="nav-section">Governance</div>
+        <button class="nav-item" data-view="reports">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+          <span>Reports &amp; Audit Chain</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          <span>RBAC, MFA &amp; Settings</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
         <div class="user-pill">
           <div class="user-name" id="current-user-name">User</div>
-          <div class="user-role" id="current-user-role">role</div>
+          <div class="user-role mono" id="current-user-role">role</div>
         </div>
         <div class="sidebar-actions">
           <a href="/api/v1/docs" target="_blank" rel="noopener" class="btn btn-ghost btn-xs">OpenAPI</a>
@@ -101,8 +146,7 @@
           <p id="view-subtitle" class="muted">Evidence-backed cryptographic posture across authorized infrastructure</p>
         </div>
         <div class="topbar-right">
-          <span class="status-dot"></span>
-          <span class="muted mono" id="live-clock">UTC</span>
+          <span class="status-indicator"><span class="status-dot"></span><span class="muted mono" id="live-clock">UTC</span></span>
           <button id="refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
         </div>
       </header>
@@ -116,7 +160,7 @@
     <div class="modal-dialog">
       <div class="modal-header">
         <h3 id="modal-title">Details</h3>
-        <button id="modal-close" class="btn btn-ghost btn-sm">&times;</button>
+        <button id="modal-close" class="btn btn-ghost btn-sm" aria-label="Close modal">&times;</button>
       </div>
       <div id="modal-body" class="modal-body"></div>
     </div>
